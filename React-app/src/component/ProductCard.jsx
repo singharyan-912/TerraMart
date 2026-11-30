@@ -35,7 +35,7 @@ const ProductCard = ({ product, searchQuery = '' }) => {
 
     const eco = getEcoInfo(product.displayEcoRating);
     const displayImage = product.productImage || product.imageURL || product.imageUrl || product.image
-        || 'https://images.unsplash.com/photo-1542601906990-b4d3fb778b09?auto=format&fit=crop&q=80&w=600';
+        || '/asset/green.jpg';
 
     const handleCardClick = () => navigate(`/product/${product.id}`);
 
@@ -61,7 +61,7 @@ const ProductCard = ({ product, searchQuery = '' }) => {
                     loading="lazy"
                     onError={(e) => {
                         e.target.onerror = null;
-                        e.target.src = 'https://images.unsplash.com/photo-1542601906990-b4d3fb778b09?auto=format&fit=crop&q=80&w=600';
+                        e.target.src = '/asset/green.jpg';
                     }}
                 />
 

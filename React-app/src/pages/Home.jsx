@@ -1,244 +1,447 @@
 import React, { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { database, ref, get } from '../firebase/config';
 import Navbar from '../component/Navbar';
-import '../index.css';
+import ProductCard from '../component/ProductCard';
+import Footer from '../component/Footer';
+import '../assets/css/landing.css';
+
+// Curated Category Discovery Data - Utilizing verified local assets to guarantee 100% reliability
+const CATEGORIES = [
+    {
+        name: 'Solar Energy',
+        desc: 'High-efficiency rooftop panels, portable arrays & solar inverters',
+        image: '/asset/solar_powered_light.jpg',
+        icon: 'fas fa-solar-panel',
+        query: 'Solar'
+    },
+    {
+        name: 'Energy Storage',
+        desc: 'Next-gen lithium backup batteries & home power storage stations',
+        image: '/asset/green.jpg',
+        icon: 'fas fa-car-battery',
+        query: 'Battery'
+    },
+    {
+        name: 'Eco Appliances',
+        desc: 'Ultra-low wattage smart cooling, cooking & climate systems',
+        image: '/asset/eco_friendly_appliancse.jpg',
+        icon: 'fas fa-plug-circle-check',
+        query: 'Appliances'
+    },
+    {
+        name: 'Electronics',
+        desc: 'Circular devices, bio-based accessories & recycled components',
+        image: '/asset/biodegradable_phonecase.jpg',
+        icon: 'fas fa-microchip',
+        query: 'Electronics'
+    },
+    {
+        name: 'Home Goods',
+        desc: 'Sustainable water purifiers, circadian LED lighting & air care',
+        image: '/asset/Recycled_paper.jpg',
+        icon: 'fas fa-couch',
+        query: 'Home Goods'
+    },
+    {
+        name: 'Wind Power',
+        desc: 'Aerodynamic residential micro-turbines & clean kinetic systems',
+        image: '/asset/grr.jpg',
+        icon: 'fas fa-wind',
+        query: 'Wind'
+    },
+    {
+        name: 'Personal Care',
+        desc: 'Zero-waste electric grooming & energy-efficient personal wellness',
+        image: '/asset/eco_friendly_bottle.jpg',
+        icon: 'fas fa-spa',
+        query: 'Personal Care'
+    }
+];
 
 const Home = () => {
     const [aboutContent, setAboutContent] = useState(null);
+    const [featuredProducts, setFeaturedProducts] = useState([]);
+    const [loadingProducts, setLoadingProducts] = useState(true);
+    const navigate = useNavigate();
 
     useEffect(() => {
+        // Fetch About Story & Stats from RTDB
         const fetchAbout = async () => {
-            const aboutRef = ref(database, 'about');
-            const snapshot = await get(aboutRef);
-            if (snapshot.exists()) {
-                setAboutContent(snapshot.val());
+            try {
+                const aboutRef = ref(database, 'about');
+                const snapshot = await get(aboutRef);
+                if (snapshot.exists()) {
+                    setAboutContent(snapshot.val());
+                }
+            } catch (err) {
+                console.error("Error loading about content:", err);
             }
         };
+
+        // Fetch Featured Products from RTDB
+        const fetchProducts = async () => {
+            try {
+                setLoadingProducts(true);
+                const productsRef = ref(database, 'products');
+                const snapshot = await get(productsRef);
+                if (snapshot.exists()) {
+                    const data = snapshot.val();
+                    const list = Object.keys(data).map(key => ({
+                        id: key,
+                        ...data[key],
+                        displayName: data[key].productName || data[key].name || 'Eco Product',
+                        displayPrice: data[key].price || '0.00',
+                        displayCategory: data[key].category || 'Environmental',
+                        displayEcoRating: data[key].ecoRating || '8',
+                    }));
+                    // Select first 8 products for the landing page showcase
+                    setFeaturedProducts(list.slice(0, 8));
+                } else {
+                    setFeaturedProducts([]);
+                }
+            } catch (err) {
+                console.error("Error loading featured products:", err);
+            } finally {
+                setLoadingProducts(false);
+            }
+        };
+
         fetchAbout();
+        fetchProducts();
     }, []);
+
+    const handleCategoryClick = (query) => {
+        navigate(`/customer?q=${encodeURIComponent(query)}`);
+    };
+
     return (
-        <div className="home-container">
+        <div className="tm-landing-wrapper">
             <Navbar />
 
-            {/* Hero Section */}
-            <header className="hero fade-in">
-                <div className="container hero-layout">
-                    <div className="hero-content">
-                        <span className="hero-badge">Next-Gen Sustainability</span>
-                        <h1>The Future of <span className="highlight">Green Tech</span> is Here.</h1>
-                        <p>Join the world's most advanced marketplace for renewable energy Solutions, eco-friendly gadgets, and sustainable innovations.</p>
+            {/* =================================================================
+                1. HERO SECTION
+                ================================================================= */}
+            <header className="tm-hero-section">
+                <div className="tm-hero-glow glow-top"></div>
+                <div className="tm-hero-glow glow-bottom"></div>
 
-                        <div className="hero-actions">
-                            <Link to="/signup" className="btn-primary">Get Started</Link>
-                            <Link to="/customer" className="btn-secondary">Explore Marketplace</Link>
+                <div className="container tm-hero-grid">
+                    {/* Left Hero Content */}
+                    <div className="tm-hero-content">
+                        <div className="tm-hero-badge">
+                            <span className="badge-pulse-dot"></span>
+                            <span>Sustainable Technology Marketplace</span>
                         </div>
 
-                        <div className="hero-stats">
-                            <div className="stat">
-                                <strong>10k+</strong>
-                                <span>Active Users</span>
+                        <h1 className="tm-hero-title">
+                            Shop Smarter. <br />
+                            <span className="tm-highlight-emerald">Live Greener.</span>
+                        </h1>
+
+                        <p className="tm-hero-description">
+                            Welcome to <strong>TerraMart</strong> — the premier curated marketplace for verified renewable energy systems, low-carbon smart home technology, and circular innovations designed for a cleaner tomorrow.
+                        </p>
+
+                        <div className="tm-hero-actions">
+                            <Link to="/customer" className="tm-btn-primary">
+                                <span>Explore Marketplace</span>
+                                <i className="fas fa-arrow-right"></i>
+                            </Link>
+                            <a href="#categories" className="tm-btn-secondary">
+                                <span>Discover Categories</span>
+                                <i className="fas fa-chevron-down"></i>
+                            </a>
+                        </div>
+
+                        {/* Verified Marketplace Statistics */}
+                        <div className="tm-hero-metrics">
+                            <div className="tm-metric-item">
+                                <span className="tm-metric-number">
+                                    {aboutContent?.stats?.activeUsers || '10k+'}
+                                </span>
+                                <span className="tm-metric-label">Active Consumers</span>
                             </div>
-                            <div className="stat-divider"></div>
-                            <div className="stat">
-                                <strong>5k+</strong>
-                                <span>Verified Products</span>
+                            <div className="tm-metric-divider"></div>
+                            <div className="tm-metric-item">
+                                <span className="tm-metric-number">
+                                    {aboutContent?.stats?.verifiedProducts || '5k+'}
+                                </span>
+                                <span className="tm-metric-label">Verified Products</span>
+                            </div>
+                            <div className="tm-metric-divider"></div>
+                            <div className="tm-metric-item">
+                                <span className="tm-metric-number">
+                                    {aboutContent?.stats?.co2Saved || '450k+'}T
+                                </span>
+                                <span className="tm-metric-label">CO₂ Offset (Tons)</span>
                             </div>
                         </div>
                     </div>
 
-                    <div className="hero-visual">
-                        <div className="floating-card c1">🚀 Innovative</div>
-                        <div className="floating-card c2">🌿 100% Eco</div>
-                        <div className="glass-card">
-                            <img src="https://therenewables.org/wp-content/uploads/2023/12/future-of-renewable-energy-green-technology-1024x585.jpg" alt="Eco Tech" />
+                    {/* Right Hero Visual Showcase */}
+                    <div className="tm-hero-visual-side">
+                        <div className="tm-hero-card-container">
+                            {/* Floating Info Badges */}
+                            <div className="tm-floating-badge badge-top">
+                                <span className="floating-icon"><i className="fas fa-bolt"></i></span>
+                                <div className="floating-text">
+                                    <strong>Clean Energy Driven</strong>
+                                    <small>Zero-Fossil Solutions</small>
+                                </div>
+                            </div>
+
+                            <div className="tm-floating-badge badge-bottom">
+                                <span className="floating-icon"><i className="fas fa-leaf"></i></span>
+                                <div className="floating-text">
+                                    <strong>100% Eco-Verified</strong>
+                                    <small>Audited Hardware Standards</small>
+                                </div>
+                            </div>
+
+                            {/* Main High-Quality Renewable Hardware Image */}
+                            <div className="tm-hero-image-frame">
+                                <img 
+                                    src="/asset/solar_powered_light.jpg" 
+                                    alt="Sustainable Renewable Technology Infrastructure" 
+                                    className="tm-hero-img"
+                                    onError={(e) => {
+                                        e.currentTarget.onerror = null;
+                                        e.currentTarget.src = '/asset/green.jpg';
+                                    }}
+                                />
+                                <div className="tm-hero-frame-overlay"></div>
+                            </div>
                         </div>
                     </div>
                 </div>
             </header>
 
-            {/* Features Section */}
-            <section className="features section fade-in">
+            {/* =================================================================
+                2. CATEGORY DISCOVERY SECTION
+                ================================================================= */}
+            <section id="categories" className="tm-categories-section">
                 <div className="container">
-                    <div className="section-header">
-                        <h2>Why Choose Verdant?</h2>
-                        <p>We provide the tools and platform for a sustainable future.</p>
+                    <div className="tm-section-header text-center">
+                        <span className="tm-section-pill">Browse Catalog</span>
+                        <h2 className="tm-section-title">Explore by Category</h2>
+                        <p className="tm-section-subtitle">
+                            Discover clean energy generators, circular gadgets, and certified sustainable home systems.
+                        </p>
                     </div>
 
-                    <div className="feature-grid">
-                        <div className="feature-card">
-                            <div className="f-icon">🔒</div>
-                            <h3>Secure Trades</h3>
-                            <p>Every transaction is protected and verified by our green-certified escrow system.</p>
+                    <div className="tm-category-grid">
+                        {CATEGORIES.map((cat) => (
+                            <div 
+                                key={cat.name} 
+                                className="tm-category-card"
+                                onClick={() => handleCategoryClick(cat.query)}
+                                role="button"
+                                tabIndex={0}
+                                onKeyDown={(e) => { if (e.key === 'Enter') handleCategoryClick(cat.query); }}
+                                aria-label={`Browse ${cat.name}`}
+                            >
+                                <img 
+                                    src={cat.image} 
+                                    alt={cat.name} 
+                                    className="cat-card-bg" 
+                                    loading="lazy"
+                                    onError={(e) => {
+                                        e.currentTarget.onerror = null;
+                                        e.currentTarget.src = '/asset/green.jpg';
+                                    }}
+                                />
+                                <div className="cat-card-overlay"></div>
+
+                                <div className="cat-card-content">
+                                    <div className="cat-card-icon-pill">
+                                        <i className={cat.icon}></i>
+                                    </div>
+                                    <div className="cat-card-info">
+                                        <h3 className="cat-title">{cat.name}</h3>
+                                        <p className="cat-desc">{cat.desc}</p>
+                                    </div>
+                                    <span className="cat-action-arrow">
+                                        <i className="fas fa-arrow-right"></i>
+                                    </span>
+                                </div>
+                            </div>
+                        ))}
+                    </div>
+                </div>
+            </section>
+
+            {/* =================================================================
+                3. FEATURED PRODUCTS SECTION
+                ================================================================= */}
+            <section id="featured" className="tm-featured-section">
+                <div className="container">
+                    <div className="tm-section-header-split">
+                        <div>
+                            <span className="tm-section-pill">Curated Hardware</span>
+                            <h2 className="tm-section-title">Featured Sustainable Innovations</h2>
+                            <p className="tm-section-subtitle">
+                                Top-rated green tech ready for immediate deployment with proven lifecycle efficiency.
+                            </p>
                         </div>
-                        <div className="feature-card">
-                            <div className="f-icon">📊</div>
-                            <h3>Eco Tracking</h3>
-                            <p>Real-time analytics on your carbon footprint saved through each purchase.</p>
+                        <Link to="/customer" className="tm-link-view-all">
+                            <span>View All Products</span>
+                            <i className="fas fa-arrow-right"></i>
+                        </Link>
+                    </div>
+
+                    {loadingProducts ? (
+                        <div className="tm-product-skeletons-grid">
+                            {[1, 2, 3, 4].map((n) => (
+                                <div key={n} className="tm-skeleton-box">
+                                    <div className="skeleton-media skel-shimmer"></div>
+                                    <div className="skeleton-lines">
+                                        <div className="skel-line w-75 skel-shimmer"></div>
+                                        <div className="skel-line w-50 skel-shimmer"></div>
+                                    </div>
+                                </div>
+                            ))}
                         </div>
-                        <div className="feature-card">
-                            <div className="f-icon">⚡</div>
-                            <h3>Fast Shipping</h3>
-                            <p>Optimized logistics to ensure the lowest carbon emissions during delivery.</p>
+                    ) : featuredProducts.length > 0 ? (
+                        <div className="tm-featured-products-grid">
+                            {featuredProducts.map((product) => (
+                                <ProductCard key={product.id} product={product} />
+                            ))}
+                        </div>
+                    ) : (
+                        <div className="tm-empty-featured">
+                            <i className="fas fa-box-open"></i>
+                            <p>No featured products found. Explore our marketplace for available items.</p>
+                            <Link to="/customer" className="tm-btn-primary">Browse Marketplace</Link>
+                        </div>
+                    )}
+                </div>
+            </section>
+
+            {/* =================================================================
+                4. WHY CHOOSE TERRAMART (BENEFITS)
+                ================================================================= */}
+            <section id="why-us" className="tm-why-section">
+                <div className="container">
+                    <div className="tm-section-header text-center">
+                        <span className="tm-section-pill">Our Principles</span>
+                        <h2 className="tm-section-title">Why Choose TerraMart?</h2>
+                        <p className="tm-section-subtitle">
+                            Every purchase on our platform directly contributes to sustainable manufacturing and reduced carbon output.
+                        </p>
+                    </div>
+
+                    <div className="tm-benefits-grid">
+                        <div className="tm-benefit-card">
+                            <div className="benefit-icon-box">
+                                <i className="fas fa-shield-halved"></i>
+                            </div>
+                            <h3 className="benefit-card-title">Verified Eco Ratings</h3>
+                            <p className="benefit-card-text">
+                                Every hardware device is scored based on material sourcing, energy efficiency, repairability, and operational carbon footprint.
+                            </p>
+                        </div>
+
+                        <div className="tm-benefit-card">
+                            <div className="benefit-icon-box">
+                                <i className="fas fa-chart-pie"></i>
+                            </div>
+                            <h3 className="benefit-card-title">Real-Time Impact Tracking</h3>
+                            <p className="benefit-card-text">
+                                View instant metrics on estimated kilowatt-hours generated and metric tons of carbon offset directly inside your customer dashboard.
+                            </p>
+                        </div>
+
+                        <div className="tm-benefit-card">
+                            <div className="benefit-icon-box">
+                                <i className="fas fa-truck-ramp-box"></i>
+                            </div>
+                            <h3 className="benefit-card-title">Low-Emission Logistics</h3>
+                            <p className="benefit-card-text">
+                                We partner with certified green delivery fleets and utilize consolidated routing to ensure minimal emissions from factory to doorstep.
+                            </p>
+                        </div>
+
+                        <div className="tm-benefit-card">
+                            <div className="benefit-icon-box">
+                                <i className="fas fa-recycle"></i>
+                            </div>
+                            <h3 className="benefit-card-title">Circular Economy First</h3>
+                            <p className="benefit-card-text">
+                                Prioritizing modular, repairable architectures and certified recycling return paths to eliminate electronic waste accumulation.
+                            </p>
                         </div>
                     </div>
                 </div>
             </section>
 
-            {/* About Us Section */}
-            <section id="about" className="about-section section fade-in">
-                <div className="container about-grid">
-                    <div className="about-image">
-                        <img src="https://images.unsplash.com/photo-1497215728101-856f4ea42174?q=80&w=2070&auto=format&fit=crop" alt="Our Office" />
+            {/* =================================================================
+                5. ABOUT US & STORY SECTION
+                ================================================================= */}
+            <section id="about" className="tm-about-section">
+                <div className="container tm-about-layout">
+                    <div className="tm-about-visual-side">
+                        <div className="about-img-frame">
+                            <img 
+                                src="/asset/maeketplace_management.png" 
+                                alt="TerraMart Sustainable Technology Initiative" 
+                                className="about-main-img"
+                                loading="lazy"
+                                onError={(e) => {
+                                    e.currentTarget.onerror = null;
+                                    e.currentTarget.src = '/asset/green.jpg';
+                                }}
+                            />
+                            <div className="about-badge-card">
+                                <i className="fas fa-award"></i>
+                                <div>
+                                    <strong>Certified Green Marketplace</strong>
+                                    <span>Verified by Sustainable Commerce Standards</span>
+                                </div>
+                            </div>
+                        </div>
                     </div>
-                    <div className="about-content">
-                        <span className="about-tag">About Verdant</span>
-                        <h2>Bridging the Gap Between <span className="highlight">Tech & Nature</span></h2>
-                        <p>{aboutContent?.story || "Founded in 2024, Verdant was born from a simple idea: that technology should preserve our planet, not deplete it. We've built a curated ecosystem where innovators and consumers meet to accelerate the world's transition to sustainable energy."}</p>
-                        <p>Our marketplace carefully vets every product for its eco-score, ensuring that your purchases align with your values.</p>
 
-                        <div className="impact-stats">
-                            <div className="i-stat">
-                                <h4>{aboutContent?.stats?.co2Saved || '450k+'}T</h4>
-                                <span>Tons of CO2 Saved</span>
+                    <div className="tm-about-content-side">
+                        <span className="tm-section-pill">About TerraMart</span>
+                        <h2 className="tm-section-title">
+                            Bridging the Gap Between <br />
+                            <span className="tm-highlight-emerald">Technology & Nature</span>
+                        </h2>
+
+                        <p className="about-paragraph">
+                            {aboutContent?.story || "Founded on the belief that cutting-edge technology and environmental stewardship must move forward together, TerraMart provides a curated ecosystem where sustainable innovators, hardware engineers, and eco-conscious consumers unite to accelerate the clean energy transition."}
+                        </p>
+
+                        <p className="about-paragraph secondary">
+                            From off-grid solar generators to low-wattage smart appliances, every product listed undergoes stringent evaluation so you can build a sustainable lifestyle with complete confidence.
+                        </p>
+
+                        <div className="about-metrics-row">
+                            <div className="about-metric-card">
+                                <span className="metric-val">{aboutContent?.stats?.co2Saved || '450k+'}T</span>
+                                <span className="metric-lbl">Tons of CO₂ Saved</span>
                             </div>
-                            <div className="i-stat">
-                                <h4>{aboutContent?.stats?.productsSold || '100%'}</h4>
-                                <span>Products Sold</span>
+                            <div className="about-metric-card">
+                                <span className="metric-val">{aboutContent?.stats?.productsSold || '100%'}</span>
+                                <span className="metric-lbl">Verified Eco Products</span>
                             </div>
+                        </div>
+
+                        <div className="about-cta-row">
+                            <Link to="/customer" className="tm-btn-primary">
+                                <span>Join the Movement</span>
+                                <i className="fas fa-arrow-right"></i>
+                            </Link>
                         </div>
                     </div>
                 </div>
             </section>
 
-            <style>{`
-                .home-container { min-height: 100vh; overflow-x: hidden; }
-                
-                .hero {
-                    padding: 180px 0 100px;
-                    background: radial-gradient(circle at top right, rgba(46, 204, 113, 0.05), transparent 40%),
-                                radial-gradient(circle at bottom left, rgba(26, 188, 156, 0.05), transparent 40%);
-                }
-
-                .hero-layout { display: grid; grid-template-columns: 1.2fr 0.8fr; gap: 60px; align-items: center; }
-                
-                @media (max-width: 991px) {
-                    .hero-layout { grid-template-columns: 1fr; text-align: center; }
-                    .hero-actions { justify-content: center; }
-                    .hero-stats { justify-content: center; }
-                    .hero-visual { display: none; }
-                }
-
-                .hero-badge {
-                    background: var(--primary-light);
-                    color: var(--primary-dark);
-                    padding: 6px 16px;
-                    border-radius: var(--radius-full);
-                    font-weight: 700;
-                    font-size: 0.85rem;
-                    display: inline-block;
-                    margin-bottom: 24px;
-                }
-
-                .hero-content h1 { font-size: 4rem; margin-bottom: 24px; font-weight: 800; line-height: 1.1; }
-                .hero-content .highlight { color: var(--primary); }
-                .hero-content p { font-size: 1.2rem; color: var(--text-muted); margin-bottom: 40px; }
-
-                .hero-actions { display: flex; gap: 20px; margin-bottom: 50px; }
-                .btn-primary {
-                    background: var(--primary);
-                    color: white;
-                    padding: 16px 32px;
-                    border-radius: var(--radius-md);
-                    font-weight: 700;
-                    font-size: 1.1rem;
-                    box-shadow: 0 10px 20px rgba(46, 204, 113, 0.2);
-                }
-                .btn-primary:hover { transform: translateY(-3px); box-shadow: 0 15px 30px rgba(46, 204, 113, 0.3); }
-
-                .btn-secondary {
-                    background: white;
-                    color: var(--text-main);
-                    padding: 16px 32px;
-                    border-radius: var(--radius-md);
-                    font-weight: 700;
-                    font-size: 1.1rem;
-                    border: 1px solid var(--border);
-                }
-                .btn-secondary:hover { background: var(--bg-body); border-color: var(--primary); }
-
-                .hero-stats { display: flex; gap: 40px; align-items: center; }
-                .stat { display: flex; flex-direction: column; }
-                .stat strong { font-size: 2rem; color: var(--text-main); }
-                .stat span { color: var(--text-muted); font-size: 0.9rem; font-weight: 500; }
-                .stat-divider { width: 1px; height: 40px; background: var(--border); }
-
-                /* Hero Visual */
-                .hero-visual { position: relative; }
-                .glass-card {
-                    width: 400px;
-                    height: 500px;
-                    border-radius: 40px;
-                    overflow: hidden;
-                    border: 8px solid white;
-                    box-shadow: var(--shadow-lg);
-                    transform: rotate(3deg);
-                }
-                .glass-card img { width: 100%; height: 100%; object-fit: cover; }
-
-                .floating-card {
-                    position: absolute;
-                    background: white;
-                    padding: 12px 24px;
-                    border-radius: 20px;
-                    box-shadow: var(--shadow-md);
-                    font-weight: 700;
-                    font-size: 0.9rem;
-                    z-index: 10;
-                    animation: float 4s ease-in-out infinite;
-                }
-                .c1 { top: 20%; left: -40px; animation-delay: 0s; }
-                .c2 { bottom: 20%; right: -20px; animation-delay: 2s; }
-
-                @keyframes float {
-                    0%, 100% { transform: translateY(0); }
-                    50% { transform: translateY(-20px); }
-                }
-
-                /* Features */
-                .section-header { text-align: center; margin-bottom: 60px; }
-                .section-header h2 { font-size: 2.5rem; margin-bottom: 12px; }
-                .section-header p { color: var(--text-muted); font-size: 1.1rem; }
-
-                .feature-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 30px; }
-                .feature-card {
-                    background: white;
-                    padding: 40px;
-                    border-radius: var(--radius-lg);
-                    border: 1px solid var(--border);
-                    transition: var(--transition);
-                }
-                .feature-card:hover { transform: translateY(-10px); border-color: var(--primary); box-shadow: var(--shadow-lg); }
-                .f-icon { font-size: 3rem; margin-bottom: 24px; }
-                .feature-card h3 { font-size: 1.4rem; margin-bottom: 16px; }
-                .feature-card p { color: var(--text-muted); line-height: 1.7; }
-
-                /* About Section */
-                .about-section { background: white; position: relative; overflow: hidden; }
-                .about-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 80px; align-items: center; }
-                @media (max-width: 991px) { .about-grid { grid-template-columns: 1fr; text-align: center; gap: 40px; } }
-                
-                .about-image { border-radius: var(--radius-lg); overflow: hidden; box-shadow: var(--shadow-lg); height: 450px; }
-                .about-image img { width: 100%; height: 100%; object-fit: cover; }
-                
-                .about-tag { color: var(--primary); font-weight: 700; font-size: 0.9rem; text-transform: uppercase; letter-spacing: 0.1em; display: block; margin-bottom: 12px; }
-                .about-content h2 { font-size: 2.8rem; margin-bottom: 24px; }
-                .about-content p { font-size: 1.1rem; color: var(--text-muted); margin-bottom: 30px; line-height: 1.8; }
-                
-                .impact-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 30px; }
-                .i-stat h4 { font-size: 1.8rem; color: var(--primary); margin-bottom: 4px; }
-                .i-stat span { font-size: 0.9rem; color: var(--text-light); font-weight: 600; }
-            `}</style>
+            {/* =================================================================
+                6. FOOTER
+                ================================================================= */}
+            <Footer />
         </div>
     );
 };
