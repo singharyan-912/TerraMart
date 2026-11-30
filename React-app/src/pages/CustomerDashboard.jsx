@@ -3,7 +3,8 @@ import { useLocation } from 'react-router-dom';
 import { database, ref, get } from '../firebase/config';
 import Navbar from '../component/Navbar';
 import ProductCard from '../component/ProductCard';
-import '../index.css';
+import Footer from '../component/Footer';
+import '../assets/css/marketplace.css';
 
 // ── Trending suggestions shown when the search bar is focused but empty ───────
 const TRENDING_TERMS = [
@@ -15,41 +16,44 @@ const TRENDING_TERMS = [
     { label: '♻️ Recycled Tech',   query: 'Recycled' },
 ];
 
-// ── Skeleton card shown during the debounce / data-load window ────────────────
+// ── Skeleton card matching ProductCard dimensions for loading/debounce ─────────
 const SkeletonCard = () => (
-    <div className="skeleton-card">
+    <div className="skeleton-card" aria-hidden="true">
         <div className="skel-img skel-pulse" />
         <div className="skel-body">
-            <div className="skel-line skel-pulse" style={{ width: '60%', height: 10 }} />
-            <div className="skel-line skel-pulse" style={{ width: '90%', height: 16, marginTop: 8 }} />
-            <div className="skel-line skel-pulse" style={{ width: '75%', height: 10, marginTop: 8 }} />
-            <div className="skel-line skel-pulse" style={{ width: '60%', height: 10, marginTop: 6 }} />
+            <div className="skel-line skel-pulse" style={{ width: '50%', height: 12 }} />
+            <div className="skel-line skel-pulse" style={{ width: '90%', height: 18, marginTop: 10 }} />
+            <div className="skel-line skel-pulse" style={{ width: '75%', height: 12, marginTop: 10 }} />
+            <div className="skel-line skel-pulse" style={{ width: '60%', height: 12, marginTop: 8 }} />
             <div className="skel-footer">
-                <div className="skel-line skel-pulse" style={{ width: '30%', height: 22 }} />
-                <div className="skel-line skel-pulse" style={{ width: '28%', height: 32, borderRadius: 8 }} />
+                <div className="skel-line skel-pulse" style={{ width: '32%', height: 24 }} />
+                <div className="skel-line skel-pulse" style={{ width: '30%', height: 36, borderRadius: 8 }} />
             </div>
         </div>
     </div>
 );
 
 const CustomerDashboard = () => {
-    const [products, setProducts]               = useState([]);
-    const [loading, setLoading]                 = useState(true);
-    const [error, setError]                     = useState(null);
+    const [products, setProducts]                 = useState([]);
+    const [loading, setLoading]                   = useState(true);
+    const [error, setError]                       = useState(null);
 
     // searchInput  → what the user has typed right now (instant)
     // searchQuery  → committed query used for filtering (after debounce)
-    const [searchInput, setSearchInput]         = useState('');
-    const [searchQuery, setSearchQuery]         = useState('');
-    const [isSearching, setIsSearching]         = useState(false); // skeleton window
-    const [showSuggestions, setShowSuggestions] = useState(false);
+    const [searchInput, setSearchInput]           = useState('');
+    const [searchQuery, setSearchQuery]           = useState('');
+    const [isSearching, setIsSearching]           = useState(false); // skeleton debounce window
+    const [showSuggestions, setShowSuggestions]   = useState(false);
 
     const [selectedCategory, setSelectedCategory] = useState('All');
     const [minEcoScore, setMinEcoScore]           = useState(0);
     const [maxPrice, setMaxPrice]                 = useState(20000);
     const [sortBy, setSortBy]                     = useState('newest');
 
-    const location = useLocation();
+    // Mobile/Tablet Filter Drawer State
+    const [isMobileFiltersOpen, setIsMobileFiltersOpen] = useState(false);
+
+    const location     = useLocation();
     const debounceRef  = useRef(null);
     const searchBoxRef = useRef(null);
 
@@ -152,10 +156,27 @@ const CustomerDashboard = () => {
         return () => document.removeEventListener('mousedown', handler);
     }, []);
 
-    // ── Dynamic categories ───────────────────────────────────────────────────
-    const categories = useMemo(() => {
-        const cats = products.map(p => p.displayCategory);
-        return ['All', ...new Set(cats)];
+    // Prevent body scrolling when mobile drawer is open
+    useEffect(() => {
+        if (isMobileFiltersOpen) {
+            document.body.style.overflow = 'hidden';
+        } else {
+            document.body.style.overflow = '';
+        }
+        return () => {
+            document.body.style.overflow = '';
+        };
+    }, [isMobileFiltersOpen]);
+
+    // ── Dynamic categories & counts ──────────────────────────────────────────
+    const { categories, categoryCounts } = useMemo(() => {
+        const counts = { All: products.length };
+        products.forEach(p => {
+            const cat = p.displayCategory || 'Environmental';
+            counts[cat] = (counts[cat] || 0) + 1;
+        });
+        const cats = ['All', ...Object.keys(counts).filter(k => k !== 'All')];
+        return { categories: cats, categoryCounts: counts };
     }, [products]);
 
     // ── Filtered + sorted products (Fuzzy Token Search) ──────────────────────
@@ -167,7 +188,11 @@ const CustomerDashboard = () => {
             const matchesCategory = selectedCategory === 'All' || p.displayCategory === selectedCategory;
             
             // If no search query, match all that fit other filters
-            if (!q) return matchesCategory && (parseFloat(p.displayEcoRating) || 0) >= minEcoScore && (parseFloat(p.displayPrice) || 0) <= maxPrice;
+            if (!q) {
+                return matchesCategory && 
+                       (parseFloat(p.displayEcoRating) || 0) >= minEcoScore && 
+                       (parseFloat(p.displayPrice) || 0) <= maxPrice;
+            }
 
             // Tokenized match: every token in search query must appear somewhere in name, category, or description
             const searchSource = `${p.displayName} ${p.displayCategory} ${p.description || ''}`.toLowerCase();
@@ -179,151 +204,384 @@ const CustomerDashboard = () => {
             return matchesCategory && matchesSearch && eco >= minEcoScore && price <= maxPrice;
         });
 
-        if (sortBy === 'price-asc')  result.sort((a, b) => (parseFloat(a.displayPrice) || 0) - (parseFloat(b.displayPrice) || 0));
-        else if (sortBy === 'price-desc') result.sort((a, b) => (parseFloat(b.displayPrice) || 0) - (parseFloat(a.displayPrice) || 0));
-        else if (sortBy === 'eco-desc')   result.sort((a, b) => (parseFloat(b.displayEcoRating) || 0) - (parseFloat(a.displayEcoRating) || 0));
-        else result.sort((a, b) => {
-            const dateA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
-            const dateB = b.createdAt ? new Date(b.createdAt).getTime() : 0;
-            return dateB - dateA;
-        });
+        if (sortBy === 'price-asc') {
+            result.sort((a, b) => (parseFloat(a.displayPrice) || 0) - (parseFloat(b.displayPrice) || 0));
+        } else if (sortBy === 'price-desc') {
+            result.sort((a, b) => (parseFloat(b.displayPrice) || 0) - (parseFloat(a.displayPrice) || 0));
+        } else if (sortBy === 'eco-desc') {
+            result.sort((a, b) => (parseFloat(b.displayEcoRating) || 0) - (parseFloat(a.displayEcoRating) || 0));
+        } else {
+            // Newest arrivals
+            result.sort((a, b) => {
+                const dateA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+                const dateB = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+                return dateB - dateA;
+            });
+        }
 
         return result;
     }, [products, selectedCategory, searchQuery, minEcoScore, maxPrice, sortBy]);
 
+    // Count of active filters
+    const activeFiltersCount = useMemo(() => {
+        let count = 0;
+        if (selectedCategory !== 'All') count++;
+        if (minEcoScore > 0) count++;
+        if (maxPrice < 20000) count++;
+        if (sortBy !== 'newest') count++;
+        return count;
+    }, [selectedCategory, minEcoScore, maxPrice, sortBy]);
+
+    // Reset all filters helper
+    const handleResetAllFilters = useCallback(() => {
+        clearSearch();
+        setSelectedCategory('All');
+        setMinEcoScore(0);
+        setMaxPrice(20000);
+        setSortBy('newest');
+    }, [clearSearch]);
+
+    // Render filter controls for reuse in desktop sidebar and mobile drawer
+    const renderFilterControls = (isDrawer = false) => (
+        <>
+            {/* Eco Rating */}
+            <div className="tm-filter-group">
+                <div className="tm-filter-label">
+                    <span>Eco Rating Score</span>
+                    <i className="fas fa-leaf" style={{ color: 'var(--tm-action-green)' }} aria-hidden="true"></i>
+                </div>
+                <div className="tm-rating-list">
+                    {[
+                        { score: 9, label: '9.0+ Excellent', badgeClass: 'excellent', text: '9.0+' },
+                        { score: 8, label: '8.0+ Great',     badgeClass: 'great',     text: '8.0+' },
+                        { score: 7, label: '7.0+ Good',      badgeClass: 'good',      text: '7.0+' },
+                        { score: 0, label: 'Any Rating',     badgeClass: 'any',       text: 'All' },
+                    ].map(opt => (
+                        <label
+                            key={opt.score}
+                            className={`tm-rating-option ${minEcoScore === opt.score ? 'active' : ''}`}
+                        >
+                            <div className="tm-rating-left">
+                                <input
+                                    type="radio"
+                                    name={isDrawer ? "drawer-eco" : "sidebar-eco"}
+                                    checked={minEcoScore === opt.score}
+                                    onChange={() => setMinEcoScore(opt.score)}
+                                    className="tm-rating-radio"
+                                />
+                                <span className="tm-rating-text">{opt.label}</span>
+                            </div>
+                            <span className={`tm-rating-badge ${opt.badgeClass}`}>{opt.text}</span>
+                        </label>
+                    ))}
+                </div>
+            </div>
+
+            {/* Price Slider */}
+            <div className="tm-filter-group">
+                <div className="tm-filter-label">
+                    <span>Max Budget</span>
+                    <i className="fas fa-dollar-sign" style={{ color: 'var(--tm-action-green)' }} aria-hidden="true"></i>
+                </div>
+                <div className="tm-price-box">
+                    <div className="tm-price-display-bubble">
+                        <span className="tm-price-val-label">Up to</span>
+                        <span className="tm-price-val-amount">${maxPrice.toLocaleString()}</span>
+                    </div>
+                    <input
+                        type="range"
+                        className="tm-range-slider"
+                        min="0"
+                        max="20000"
+                        step="100"
+                        value={maxPrice}
+                        onChange={(e) => setMaxPrice(parseInt(e.target.value))}
+                        aria-label="Filter products by maximum price"
+                    />
+                    <div className="tm-price-limits">
+                        <span>$0</span>
+                        <span>$10,000</span>
+                        <span>$20,000+</span>
+                    </div>
+                </div>
+            </div>
+
+            {/* Sort Options */}
+            <div className="tm-filter-group">
+                <div className="tm-filter-label">
+                    <span>Sort By</span>
+                    <i className="fas fa-arrow-down-short-wide" style={{ color: 'var(--tm-action-green)' }} aria-hidden="true"></i>
+                </div>
+                <div className="tm-sort-list">
+                    {[
+                        { id: 'newest',     label: 'Newest Arrivals',       icon: 'fas fa-sparkles' },
+                        { id: 'price-asc',  label: 'Price: Low to High',    icon: 'fas fa-arrow-trend-up' },
+                        { id: 'price-desc', label: 'Price: High to Low',    icon: 'fas fa-arrow-trend-down' },
+                        { id: 'eco-desc',   label: 'Highest Eco Rating',    icon: 'fas fa-seedling' },
+                    ].map(sortOpt => (
+                        <button
+                            key={sortOpt.id}
+                            type="button"
+                            className={`tm-sort-btn ${sortBy === sortOpt.id ? 'active' : ''}`}
+                            onClick={() => setSortBy(sortOpt.id)}
+                        >
+                            <i className={sortOpt.icon} aria-hidden="true"></i>
+                            <span>{sortOpt.label}</span>
+                        </button>
+                    ))}
+                </div>
+            </div>
+        </>
+    );
+
     return (
-        <div className="dashboard-container">
+        <div className="tm-marketplace-wrapper">
             <Navbar />
 
-            <main className="container dashboard-main">
-                {/* Header */}
-                <div className="dashboard-header fade-in">
-                    <span className="welcome-tag">Sustainable Marketplace</span>
-                    <h1>Find the best <span className="highlight">Green Technology</span></h1>
-                    <p>Join the revolution of eco-friendly and renewable energy solutions.</p>
-                </div>
+            <main className="tm-marketplace-main">
+                {/* 1. Header / Hero Section */}
+                <section className="tm-market-hero">
+                    <div className="tm-market-hero-content">
+                        <div className="tm-market-badge">
+                            <i className="fas fa-leaf" aria-hidden="true"></i>
+                            <span>Verified Sustainable Marketplace</span>
+                        </div>
+                        <h1 className="tm-market-title">
+                            Find the best <span className="tm-highlight">Green Technology</span>
+                        </h1>
+                        <p className="tm-market-subtitle">
+                            Explore certified clean hardware, renewable energy systems, and eco-conscious circular innovations with verified environmental metrics.
+                        </p>
+                        <div className="tm-market-trust-row">
+                            <div className="tm-market-trust-pill">
+                                <i className="fas fa-shield-halved" aria-hidden="true"></i>
+                                <span>Verified Eco-Score</span>
+                            </div>
+                            <div className="tm-market-trust-pill">
+                                <i className="fas fa-bolt" aria-hidden="true"></i>
+                                <span>Clean Energy Tech</span>
+                            </div>
+                            <div className="tm-market-trust-pill">
+                                <i className="fas fa-recycle" aria-hidden="true"></i>
+                                <span>Circular Hardware</span>
+                            </div>
+                            <div className="tm-market-trust-pill">
+                                <i className="fas fa-truck-fast" aria-hidden="true"></i>
+                                <span>Carbon-Neutral Dispatch</span>
+                            </div>
+                        </div>
+                    </div>
+                </section>
 
-                {/* Filter & Search Bar */}
-                <div className="filter-shelf fade-in">
-                    <div className="search-box-large" ref={searchBoxRef}>
-                        <span className="search-icon-l">{isSearching ? '⏳' : '🔍'}</span>
-                        <input
-                            id="marketplace-search"
-                            type="text"
-                            placeholder="What eco-tech are you looking for?"
-                            value={searchInput}
-                            onChange={handleSearchChange}
-                            onFocus={() => { if (!searchInput) setShowSuggestions(true); }}
-                            autoComplete="off"
-                        />
-                        {searchInput && (
-                            <button className="clear-search" onClick={clearSearch} title="Clear search">×</button>
-                        )}
+                {/* 2. Search & Category Discovery Shelf */}
+                <section className="tm-search-shelf">
+                    {/* Big Search Input */}
+                    <div className="tm-search-bar-wrap" ref={searchBoxRef}>
+                        <div className="tm-search-input-box">
+                            <span className="tm-search-icon-lead" aria-hidden="true">
+                                {isSearching ? (
+                                    <i className="fas fa-circle-notch fa-spin" style={{ color: 'var(--tm-action-green)' }}></i>
+                                ) : (
+                                    <i className="fas fa-magnifying-glass"></i>
+                                )}
+                            </span>
+                            <input
+                                id="marketplace-search"
+                                type="text"
+                                className="tm-search-input"
+                                placeholder="What sustainable tech or clean hardware are you looking for?"
+                                value={searchInput}
+                                onChange={handleSearchChange}
+                                onFocus={() => { if (!searchInput) setShowSuggestions(true); }}
+                                autoComplete="off"
+                                aria-label="Search sustainable products"
+                            />
+                            {searchInput && (
+                                <button
+                                    type="button"
+                                    className="tm-search-clear-btn"
+                                    onClick={clearSearch}
+                                    title="Clear search query"
+                                    aria-label="Clear search"
+                                >
+                                    <i className="fas fa-xmark"></i>
+                                </button>
+                            )}
+                        </div>
 
-                        {/* ── Trending suggestions dropdown ──────────────────── */}
+                        {/* Trending Suggestions Dropdown */}
                         {showSuggestions && (
-                            <div className="suggestions-dropdown fade-in">
-                                <p className="sugg-label">🔥 Trending Eco-Tech</p>
-                                {TRENDING_TERMS.map((t) => (
-                                    <button
-                                        key={t.query}
-                                        className="sugg-item"
-                                        onMouseDown={(e) => { e.preventDefault(); applyTrending(t.query); }}
-                                    >
-                                        {t.label}
-                                    </button>
-                                ))}
+                            <div className="tm-suggestions-dropdown" role="region" aria-label="Trending search suggestions">
+                                <div className="tm-sugg-header">
+                                    <i className="fas fa-fire-flame-curved" style={{ color: '#F59E0B' }}></i>
+                                    <span>Trending Eco-Tech Searches</span>
+                                </div>
+                                <div className="tm-sugg-grid">
+                                    {TRENDING_TERMS.map((t) => (
+                                        <button
+                                            key={t.query}
+                                            type="button"
+                                            className="tm-sugg-item"
+                                            onMouseDown={(e) => { e.preventDefault(); applyTrending(t.query); }}
+                                        >
+                                            <span>{t.label}</span>
+                                        </button>
+                                    ))}
+                                </div>
                             </div>
                         )}
                     </div>
 
-                    <div className="category-scroller">
-                        {categories.map(cat => (
-                            <button
-                                key={cat}
-                                className={`cat-chip ${selectedCategory === cat ? 'active' : ''}`}
-                                onClick={() => setSelectedCategory(cat)}
-                            >
-                                {cat}
-                            </button>
-                        ))}
+                    {/* Category Tabs Scroller */}
+                    <div className="tm-category-bar">
+                        <div className="tm-category-scroller" role="tablist" aria-label="Product categories">
+                            {categories.map(cat => (
+                                <button
+                                    key={cat}
+                                    type="button"
+                                    role="tab"
+                                    aria-selected={selectedCategory === cat}
+                                    className={`tm-cat-chip ${selectedCategory === cat ? 'active' : ''}`}
+                                    onClick={() => setSelectedCategory(cat)}
+                                >
+                                    <span>{cat}</span>
+                                    {categoryCounts[cat] !== undefined && (
+                                        <span className="tm-cat-count">{categoryCounts[cat]}</span>
+                                    )}
+                                </button>
+                            ))}
+                        </div>
                     </div>
-                </div>
+                </section>
 
-                {/* Results Meta */}
-                {!loading && !error && !isSearching && (
-                    <div className="results-meta">
-                        <span>
-                            {filteredProducts.length > 0
-                                ? `Showing ${filteredProducts.length} eco-friendly product${filteredProducts.length !== 1 ? 's' : ''}`
-                                : ''}
-                        </span>
-                        {searchQuery && (
-                            <span className="search-tag">
-                                Results for: <strong>"{searchQuery}"</strong>
-                                <button onClick={clearSearch}>×</button>
+                {/* 3. Results Meta & Mobile Filter Trigger Bar */}
+                <div className="tm-results-meta">
+                    <div className="tm-results-count">
+                        {!loading && !error && !isSearching && (
+                            <span>
+                                Showing <strong>{filteredProducts.length}</strong> verified sustainable product{filteredProducts.length !== 1 ? 's' : ''}
                             </span>
                         )}
                     </div>
-                )}
 
-                {/* Content Area */}
-                <div className="content-layout">
-                    {/* Sidebar */}
-                    <aside className="filter-sidebar hide-mobile">
-                        {(minEcoScore > 0 || maxPrice < 20000 || sortBy !== 'newest') && (
-                            <button onClick={() => { setMinEcoScore(0); setMaxPrice(20000); setSortBy('newest'); }} className="clear-filters-sidebar">
-                                Clear All Filters
-                            </button>
+                    <div className="tm-active-filter-pills">
+                        {/* Search Pill */}
+                        {searchQuery && (
+                            <span className="tm-filter-tag">
+                                <span>Search: "{searchQuery}"</span>
+                                <button type="button" onClick={clearSearch} title="Clear search query" aria-label="Clear search query">
+                                    <i className="fas fa-xmark"></i>
+                                </button>
+                            </span>
                         )}
-                        <div className="sidebar-group">
-                            <h4>Eco Rating</h4>
-                            <div className="rating-filters">
-                                <label><input type="radio" name="eco" checked={minEcoScore === 9} onChange={() => setMinEcoScore(9)} /> 9.0+ Excellent</label>
-                                <label><input type="radio" name="eco" checked={minEcoScore === 8} onChange={() => setMinEcoScore(8)} /> 8.0+ Great</label>
-                                <label><input type="radio" name="eco" checked={minEcoScore === 7} onChange={() => setMinEcoScore(7)} /> 7.0+ Good</label>
-                                <label><input type="radio" name="eco" checked={minEcoScore === 0} onChange={() => setMinEcoScore(0)} /> Any Rating</label>
-                            </div>
+
+                        {/* Category Pill */}
+                        {selectedCategory !== 'All' && (
+                            <span className="tm-filter-tag">
+                                <span>Category: {selectedCategory}</span>
+                                <button type="button" onClick={() => setSelectedCategory('All')} title="Reset category" aria-label="Reset category">
+                                    <i className="fas fa-xmark"></i>
+                                </button>
+                            </span>
+                        )}
+
+                        {/* Eco Rating Pill */}
+                        {minEcoScore > 0 && (
+                            <span className="tm-filter-tag">
+                                <span>Eco: {minEcoScore}.0+</span>
+                                <button type="button" onClick={() => setMinEcoScore(0)} title="Reset eco score filter" aria-label="Reset eco score filter">
+                                    <i className="fas fa-xmark"></i>
+                                </button>
+                            </span>
+                        )}
+
+                        {/* Price Pill */}
+                        {maxPrice < 20000 && (
+                            <span className="tm-filter-tag">
+                                <span>Under ${maxPrice.toLocaleString()}</span>
+                                <button type="button" onClick={() => setMaxPrice(20000)} title="Reset price filter" aria-label="Reset price filter">
+                                    <i className="fas fa-xmark"></i>
+                                </button>
+                            </span>
+                        )}
+
+                        {/* Sort Pill */}
+                        {sortBy !== 'newest' && (
+                            <span className="tm-filter-tag">
+                                <span>
+                                    Sort: {sortBy === 'price-asc' ? 'Price Low-High' : sortBy === 'price-desc' ? 'Price High-Low' : 'Highest Eco'}
+                                </span>
+                                <button type="button" onClick={() => setSortBy('newest')} title="Reset sort" aria-label="Reset sort">
+                                    <i className="fas fa-xmark"></i>
+                                </button>
+                            </span>
+                        )}
+
+                        {/* Mobile Filter & Sort Drawer Trigger Button */}
+                        <button
+                            type="button"
+                            className="tm-mobile-filter-trigger"
+                            onClick={() => setIsMobileFiltersOpen(true)}
+                            aria-label={`Open filter panel, ${activeFiltersCount} filters active`}
+                        >
+                            <i className="fas fa-sliders" aria-hidden="true"></i>
+                            <span>Filters & Sort</span>
+                            {activeFiltersCount > 0 && (
+                                <span className="tm-mobile-filter-badge">{activeFiltersCount}</span>
+                            )}
+                        </button>
+                    </div>
+                </div>
+
+                {/* 4. Two-Column Marketplace Content Layout */}
+                <div className="tm-market-layout">
+                    {/* Desktop Sidebar */}
+                    <aside className="tm-filter-sidebar tm-desktop-sidebar" aria-label="Product filters">
+                        <div className="tm-sidebar-head">
+                            <h3>
+                                <i className="fas fa-filter" aria-hidden="true"></i>
+                                <span>Filters & Sort</span>
+                            </h3>
+                            {activeFiltersCount > 0 && (
+                                <button
+                                    type="button"
+                                    onClick={handleResetAllFilters}
+                                    className="tm-sidebar-clear-btn"
+                                    title="Reset all filters"
+                                >
+                                    Clear All ({activeFiltersCount})
+                                </button>
+                            )}
                         </div>
-                        <div className="sidebar-group">
-                            <h4>Max Price: ${maxPrice.toLocaleString()}</h4>
-                            <input type="range" className="price-slider" min="0" max="20000" step="100" value={maxPrice} onChange={(e) => setMaxPrice(parseInt(e.target.value))} />
-                            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.75rem', color: '#94a3b8', marginTop: 4 }}>
-                                <span>$0</span>
-                                <span>$20k+</span>
-                            </div>
-                        </div>
-                        <div className="sidebar-group">
-                            <h4>Sort By</h4>
-                            <div className="sort-options">
-                                <button className={`sort-chip ${sortBy === 'newest'     ? 'active' : ''}`} onClick={() => setSortBy('newest')}>✨ Newest Arrivals</button>
-                                <button className={`sort-chip ${sortBy === 'price-asc'  ? 'active' : ''}`} onClick={() => setSortBy('price-asc')}>💵 Price: Low to High</button>
-                                <button className={`sort-chip ${sortBy === 'price-desc' ? 'active' : ''}`} onClick={() => setSortBy('price-desc')}>💎 Price: High to Low</button>
-                                <button className={`sort-chip ${sortBy === 'eco-desc'   ? 'active' : ''}`} onClick={() => setSortBy('eco-desc')}>🌿 Highest Eco Rating</button>
-                            </div>
-                        </div>
+
+                        {renderFilterControls(false)}
                     </aside>
 
-                    {/* Main Grid */}
-                    <div className="main-content-area">
+                    {/* Main Content Area */}
+                    <div className="tm-market-content-area">
                         {loading ? (
-                            /* Initial page load skeletons */
+                            /* Skeletons on initial load */
                             <div className="products-grid-modern">
                                 {Array.from({ length: 6 }).map((_, i) => <SkeletonCard key={i} />)}
                             </div>
                         ) : error ? (
+                            /* Error state */
                             <div className="error-state">
-                                <div className="error-icon">⚠️</div>
-                                <h3>Something went wrong</h3>
+                                <div className="error-icon" aria-hidden="true">⚠️</div>
+                                <h3>Unable to Load Products</h3>
                                 <p>{error}</p>
-                                <button className="retry-btn" onClick={() => window.location.reload()}>Retry</button>
+                                <button type="button" className="retry-btn" onClick={() => window.location.reload()}>
+                                    <i className="fas fa-rotate-right" style={{ marginRight: 8 }}></i>
+                                    Retry Connection
+                                </button>
                             </div>
                         ) : isSearching ? (
-                            /* Search Ghost: skeleton during the 350ms debounce window */
+                            /* Skeletons during debounce */
                             <div className="products-grid-modern">
                                 {Array.from({ length: 6 }).map((_, i) => <SkeletonCard key={i} />)}
                             </div>
                         ) : filteredProducts.length > 0 ? (
+                            /* Product Grid */
                             <div className="products-grid-modern">
                                 {filteredProducts.map(product => (
                                     <ProductCard
@@ -334,31 +592,37 @@ const CustomerDashboard = () => {
                                 ))}
                             </div>
                         ) : (
-                            /* ── Unique "No Eco-Tech Found" empty state ─────── */
+                            /* Empty State */
                             <div className="eco-empty-state">
-                                <div className="eco-empty-art">
+                                <div className="eco-empty-art" aria-hidden="true">
                                     <div className="eco-empty-orb" />
-                                    <div className="eco-empty-icon">🌿</div>
                                     <div className="eco-empty-ring" />
+                                    <div className="eco-empty-icon">🌿</div>
                                 </div>
                                 <h3 className="eco-empty-title">No Eco-Tech Found</h3>
                                 <p className="eco-empty-sub">
                                     {searchQuery
-                                        ? <>The green jungle has no results for <strong>"{searchQuery}"</strong>. Try a broader search or explore trending terms below.</>
-                                        : 'No products match your current filters. Try adjusting your criteria.'}
+                                        ? <>The sustainable catalog has no results matching <strong>"{searchQuery}"</strong>. Try broadening your keywords or browse popular trending searches below.</>
+                                        : 'No products match your selected eco-rating, budget, or category filter combination.'}
                                 </p>
                                 {searchQuery && (
                                     <div className="eco-empty-suggest">
                                         {TRENDING_TERMS.slice(0, 4).map(t => (
-                                            <button key={t.query} className="eco-sugg-pill" onClick={() => applyTrending(t.query)}>
+                                            <button
+                                                key={t.query}
+                                                type="button"
+                                                className="eco-sugg-pill"
+                                                onClick={() => applyTrending(t.query)}
+                                            >
                                                 {t.label}
                                             </button>
                                         ))}
                                     </div>
                                 )}
                                 <button
+                                    type="button"
                                     className="retry-btn"
-                                    onClick={() => { clearSearch(); setSelectedCategory('All'); setMinEcoScore(0); setMaxPrice(20000); setSortBy('newest'); }}
+                                    onClick={handleResetAllFilters}
                                 >
                                     Reset All Filters
                                 </button>
@@ -368,364 +632,55 @@ const CustomerDashboard = () => {
                 </div>
             </main>
 
-            <style>{`
-                .dashboard-container { min-height: 100vh; background: #f8fafc; padding-bottom: 80px; }
-                .dashboard-main { padding-top: 120px; }
+            {/* Mobile & Tablet Filter Drawer */}
+            <div
+                className={`tm-mobile-drawer-overlay ${isMobileFiltersOpen ? 'active' : ''}`}
+                onClick={() => setIsMobileFiltersOpen(false)}
+                aria-hidden={!isMobileFiltersOpen}
+            />
+            <div
+                className={`tm-mobile-filter-drawer ${isMobileFiltersOpen ? 'active' : ''}`}
+                role="dialog"
+                aria-modal="true"
+                aria-label="Filter products panel"
+            >
+                <div className="tm-drawer-header">
+                    <h3>
+                        <i className="fas fa-sliders" aria-hidden="true"></i>
+                        <span>Filters & Sorting</span>
+                    </h3>
+                    <button
+                        type="button"
+                        className="tm-drawer-close-btn"
+                        onClick={() => setIsMobileFiltersOpen(false)}
+                        aria-label="Close filter panel"
+                    >
+                        <i className="fas fa-xmark"></i>
+                    </button>
+                </div>
+                <div className="tm-drawer-body">
+                    {renderFilterControls(true)}
+                </div>
+                <div className="tm-drawer-footer">
+                    <button
+                        type="button"
+                        className="tm-btn-clear"
+                        onClick={handleResetAllFilters}
+                    >
+                        Reset All
+                    </button>
+                    <button
+                        type="button"
+                        className="tm-btn-apply"
+                        onClick={() => setIsMobileFiltersOpen(false)}
+                    >
+                        Show {filteredProducts.length} Results
+                    </button>
+                </div>
+            </div>
 
-                /* Header */
-                .dashboard-header {
-                    text-align: center;
-                    max-width: 700px;
-                    margin: 0 auto 48px;
-                }
-
-                .welcome-tag {
-                    color: #10b981;
-                    font-weight: 700;
-                    font-size: 0.8rem;
-                    text-transform: uppercase;
-                    letter-spacing: 0.12em;
-                    display: block;
-                    margin-bottom: 12px;
-                }
-
-                .dashboard-header h1 { font-size: 2.8rem; font-weight: 800; color: #0f172a; margin-bottom: 12px; line-height: 1.1; }
-                .dashboard-header .highlight { color: #10b981; }
-                .dashboard-header p { font-size: 1.05rem; color: #64748b; }
-
-                /* Filter Shelf */
-                .filter-shelf {
-                    background: white;
-                    padding: 20px 24px;
-                    border-radius: 16px;
-                    box-shadow: 0 4px 6px -1px rgba(0,0,0,0.05);
-                    margin-bottom: 20px;
-                    display: flex;
-                    flex-direction: column;
-                    gap: 16px;
-                }
-
-                .search-box-large {
-                    position: relative;
-                    display: flex;
-                    align-items: center;
-                    background: #f8fafc;
-                    padding: 12px 20px;
-                    border-radius: 12px;
-                    border: 1.5px solid transparent;
-                    transition: all 0.2s;
-                }
-
-                .search-box-large:focus-within { border-color: #10b981; background: white; box-shadow: 0 0 0 3px rgba(16,185,129,0.1); }
-                .search-box-large input { border: none; background: transparent; outline: none; flex: 1; font-size: 0.95rem; color: #1e293b; }
-                .search-icon-l { margin-right: 12px; font-size: 1.1rem; }
-
-                .clear-search {
-                    background: none;
-                    border: none;
-                    font-size: 1.2rem;
-                    color: #94a3b8;
-                    cursor: pointer;
-                    line-height: 1;
-                }
-                .clear-search:hover { color: #ef4444; }
-
-                /* ── Trending suggestions dropdown ── */
-                .suggestions-dropdown {
-                    position: absolute;
-                    top: calc(100% + 8px);
-                    left: 0;
-                    right: 0;
-                    background: white;
-                    border: 1.5px solid #d1fae5;
-                    border-radius: 14px;
-                    box-shadow: 0 8px 24px rgba(16,185,129,0.12);
-                    padding: 12px;
-                    z-index: 200;
-                }
-
-                .sugg-label {
-                    font-size: 0.7rem;
-                    font-weight: 800;
-                    text-transform: uppercase;
-                    letter-spacing: 0.08em;
-                    color: #10b981;
-                    padding: 0 8px 8px;
-                    display: block;
-                }
-
-                .sugg-item {
-                    display: block;
-                    width: 100%;
-                    text-align: left;
-                    padding: 9px 14px;
-                    border-radius: 8px;
-                    font-size: 0.88rem;
-                    color: #1e293b;
-                    font-weight: 500;
-                    cursor: pointer;
-                    transition: all 0.15s;
-                    background: none;
-                    border: none;
-                    font-family: inherit;
-                }
-                .sugg-item:hover {
-                    background: #f0fdf4;
-                    color: #059669;
-                    transform: translateX(4px);
-                }
-
-                .category-scroller { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 4px; }
-                .category-scroller::-webkit-scrollbar { height: 3px; }
-                .category-scroller::-webkit-scrollbar-thumb { background: #e2e8f0; border-radius: 4px; }
-
-                .cat-chip {
-                    white-space: nowrap;
-                    padding: 8px 18px;
-                    background: #f8fafc;
-                    border: 1.5px solid #e2e8f0;
-                    border-radius: 50px;
-                    font-weight: 600;
-                    font-size: 0.85rem;
-                    color: #475569;
-                    cursor: pointer;
-                    transition: all 0.2s;
-                    font-family: inherit;
-                }
-
-                .cat-chip:hover { border-color: #10b981; color: #10b981; }
-                .cat-chip.active { background: #10b981; color: white; border-color: #10b981; box-shadow: 0 4px 12px rgba(16,185,129,0.25); }
-
-                /* Results meta */
-                .results-meta {
-                    display: flex;
-                    justify-content: space-between;
-                    align-items: center;
-                    font-size: 0.9rem;
-                    color: #64748b;
-                    margin-bottom: 24px;
-                    padding: 0 4px;
-                }
-
-                .search-tag {
-                    display: flex;
-                    align-items: center;
-                    gap: 6px;
-                    background: #f0fdf4;
-                    color: #059669;
-                    padding: 4px 12px;
-                    border-radius: 20px;
-                    font-size: 0.8rem;
-                }
-                .search-tag button { background: none; border: none; cursor: pointer; font-size: 0.9rem; color: #059669; }
-
-                /* Layout */
-                .content-layout { display: grid; grid-template-columns: 220px 1fr; gap: 32px; }
-
-                @media (max-width: 991px) {
-                    .content-layout { grid-template-columns: 1fr; }
-                    .hide-mobile { display: none; }
-                    .dashboard-main { padding-top: 110px; }
-                    .dashboard-header h1 { font-size: 2rem; }
-                }
-
-                /* Sidebar */
-                .filter-sidebar {
-                    background: white;
-                    border-radius: 16px;
-                    padding: 24px;
-                    box-shadow: 0 4px 6px -1px rgba(0,0,0,0.04);
-                    height: fit-content;
-                    position: sticky;
-                    top: 100px;
-                }
-
-                .sidebar-group { margin-bottom: 28px; }
-                .sidebar-group:last-child { margin-bottom: 0; }
-                .sidebar-group h4 { font-size: 0.85rem; font-weight: 700; color: #0f172a; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 14px; }
-                .rating-filters { display: grid; gap: 10px; }
-                .rating-filters label { display: flex; align-items: center; gap: 10px; font-size: 0.9rem; color: #475569; cursor: pointer; }
-                .price-slider { width: 100%; accent-color: #10b981; }
-                .sort-options { display: flex; flex-direction: column; gap: 8px; }
-                .sort-chip { padding: 8px 12px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; font-size: 0.8rem; color: #475569; cursor: pointer; text-align: left; font-weight: 500; transition: all 0.2s; font-family: inherit; }
-                .sort-chip:hover, .sort-chip.active { border-color: #10b981; color: #10b981; }
-                .sort-chip.active { background: #f0fdf4; font-weight: 600; box-shadow: 0 2px 4px rgba(16,185,129,0.1); }
-                .clear-filters-sidebar { width: 100%; border: none; background: #fee2e2; color: #ef4444; padding: 10px; border-radius: 8px; font-weight: 600; font-size: 0.8rem; cursor: pointer; margin-bottom: 24px; transition: 0.2s; font-family: inherit; }
-                .clear-filters-sidebar:hover { background: #fecaca; }
-
-                /* Product Grid */
-                .products-grid-modern {
-                    display: grid;
-                    grid-template-columns: repeat(3, 1fr);
-                    gap: 28px;
-                }
-
-                @media (max-width: 1100px) { .products-grid-modern { grid-template-columns: repeat(2, 1fr); } }
-                @media (max-width: 640px)  { .products-grid-modern { grid-template-columns: 1fr; gap: 20px; } }
-
-                /* Error State */
-                .error-state {
-                    display: flex;
-                    flex-direction: column;
-                    align-items: center;
-                    justify-content: center;
-                    padding: 80px 20px;
-                    text-align: center;
-                }
-                .error-icon { font-size: 3.5rem; margin-bottom: 16px; }
-                .error-state h3 { font-size: 1.3rem; color: #0f172a; margin-bottom: 8px; }
-                .error-state p  { color: #64748b; font-size: 0.95rem; margin-bottom: 24px; }
-
-                .retry-btn {
-                    padding: 10px 28px;
-                    background: #10b981;
-                    color: white;
-                    border: none;
-                    border-radius: 8px;
-                    font-weight: 600;
-                    cursor: pointer;
-                    transition: all 0.2s;
-                    font-family: inherit;
-                }
-                .retry-btn:hover { background: #059669; transform: translateY(-1px); }
-
-                /* ── Skeleton cards ───────────────────────────────────────── */
-                .skeleton-card {
-                    background: #ffffff;
-                    border-radius: 16px;
-                    overflow: hidden;
-                    border: 1px solid #f1f5f9;
-                }
-
-                .skel-img { height: 240px; width: 100%; display: block; }
-                .skel-body { padding: 20px; }
-                .skel-line { border-radius: 6px; display: block; }
-
-                .skel-footer {
-                    margin-top: 20px;
-                    display: flex;
-                    justify-content: space-between;
-                    align-items: center;
-                    padding-top: 14px;
-                    border-top: 1px solid #f1f5f9;
-                }
-
-                @keyframes pulse-green {
-                    0%, 100% { background-color: #f0fdf4; }
-                    50%       { background-color: #dcfce7; }
-                }
-                .skel-pulse { animation: pulse-green 1.4s ease-in-out infinite; }
-
-                /* ── Unique "No Eco-Tech Found" empty state ───────────────── */
-                .eco-empty-state {
-                    display: flex;
-                    flex-direction: column;
-                    align-items: center;
-                    padding: 60px 20px 80px;
-                    text-align: center;
-                }
-
-                .eco-empty-art {
-                    position: relative;
-                    width: 120px;
-                    height: 120px;
-                    margin-bottom: 28px;
-                }
-
-                .eco-empty-orb {
-                    width: 120px;
-                    height: 120px;
-                    border-radius: 50%;
-                    background: linear-gradient(135deg, #d1fae5 0%, #a7f3d0 100%);
-                    position: absolute;
-                    top: 0; left: 0;
-                    animation: eco-breathe 3s ease-in-out infinite;
-                }
-
-                .eco-empty-ring {
-                    width: 120px;
-                    height: 120px;
-                    border-radius: 50%;
-                    border: 3px dashed #6ee7b7;
-                    position: absolute;
-                    top: 0; left: 0;
-                    animation: eco-spin-slow 8s linear infinite;
-                }
-
-                .eco-empty-icon {
-                    position: absolute;
-                    top: 50%; left: 50%;
-                    transform: translate(-50%, -50%);
-                    font-size: 3rem;
-                    z-index: 2;
-                    animation: eco-float 3s ease-in-out infinite;
-                }
-
-                @keyframes eco-breathe {
-                    0%, 100% { transform: scale(1); }
-                    50%       { transform: scale(1.06); }
-                }
-                @keyframes eco-spin-slow {
-                    to { transform: rotate(360deg); }
-                }
-                @keyframes eco-float {
-                    0%, 100% { transform: translate(-50%, -50%) translateY(0); }
-                    50%       { transform: translate(-50%, -50%) translateY(-6px); }
-                }
-
-                .eco-empty-title {
-                    font-size: 1.5rem;
-                    font-weight: 800;
-                    color: #0f172a;
-                    margin-bottom: 10px;
-                }
-
-                .eco-empty-sub {
-                    color: #64748b;
-                    font-size: 0.95rem;
-                    max-width: 400px;
-                    line-height: 1.7;
-                    margin-bottom: 24px;
-                }
-
-                .eco-empty-suggest {
-                    display: flex;
-                    flex-wrap: wrap;
-                    gap: 10px;
-                    justify-content: center;
-                    margin-bottom: 28px;
-                }
-
-                .eco-sugg-pill {
-                    padding: 7px 16px;
-                    background: #f0fdf4;
-                    border: 1.5px solid #a7f3d0;
-                    border-radius: 50px;
-                    font-size: 0.82rem;
-                    font-weight: 600;
-                    color: #059669;
-                    cursor: pointer;
-                    transition: all 0.2s;
-                    font-family: inherit;
-                }
-                .eco-sugg-pill:hover {
-                    background: #10b981;
-                    color: white;
-                    border-color: #10b981;
-                    transform: translateY(-2px);
-                    box-shadow: 0 4px 12px rgba(16,185,129,0.25);
-                }
-
-                /* ── Search text highlight (applied in ProductCard) ── */
-                .search-highlight {
-                    background: linear-gradient(120deg, #bbf7d0 0%, #6ee7b7 100%);
-                    color: #065f46;
-                    border-radius: 3px;
-                    padding: 0 2px;
-                    font-style: normal;
-                    font-weight: 700;
-                }
-            `}</style>
+            {/* Footer */}
+            <Footer />
         </div>
     );
 };
