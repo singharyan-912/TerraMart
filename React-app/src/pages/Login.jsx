@@ -10,11 +10,13 @@ const Login = () => {
     const [showPassword, setShowPassword] = useState(false);
     const [error, setError] = useState('');
     const [isLoading, setIsLoading] = useState(false);
+    const [forgotMsg, setForgotMsg] = useState('');
     const navigate = useNavigate();
 
     const handleLogin = async (e) => {
         e.preventDefault();
         setError('');
+        setForgotMsg('');
         setIsLoading(true);
 
         try {
@@ -72,6 +74,7 @@ const Login = () => {
     // ── Google Sign-in ───────────────────────────────────────────────────────────
     const handleGoogleLogin = async () => {
         setError('');
+        setForgotMsg('');
         setIsLoading(true);
         const provider = new GoogleAuthProvider();
         try {
@@ -107,114 +110,174 @@ const Login = () => {
         }
     };
 
+    const handleForgotPasswordClick = (e) => {
+        e.preventDefault();
+        setForgotMsg('Password reset instructions will be provided by your administrator or account support.');
+    };
+
     return (
         <div className="auth-container">
             <div className="auth-split">
-                {/* Left Side: Visual */}
-                <div className="auth-visual-side login-bg">
-                    <div className="overlay"></div>
-                    <div className="visual-content">
-                        <div className="brand-badge"><i className="fas fa-seedling"></i> Verdant Ecosystem</div>
-                        <h1>Welcome Back.</h1>
-                        <p>Access your personalized dashboard to manage technologies, track sales, and monitor your environmental impact.</p>
-                        
-                        <div className="stat-pills">
-                            <div className="pill">
-                                <span>10k+</span>
-                                <label>Eco Products</label>
+                {/* Left Side: Visual Branding Panel */}
+                <div className="auth-visual-side login-bg" aria-hidden="false">
+                    <div className="auth-overlay"></div>
+                    <div className="auth-visual-content">
+                        <div className="auth-brand-badge">
+                            <span className="brand-icon-wrap">
+                                <i className="fas fa-leaf"></i>
+                            </span>
+                            <div className="brand-text-wrap">
+                                <span className="brand-name">TerraMart</span>
+                                <span className="brand-tagline">Technology for a greener tomorrow</span>
                             </div>
-                            <div className="pill">
-                                <span>50k+</span>
-                                <label>CO2 Saved (Tons)</label>
+                        </div>
+
+                        <h1 className="visual-heading">Welcome Back.</h1>
+                        <p className="visual-subtext">
+                            Access your personalized marketplace to explore sustainable technology, manage your purchases, and make a positive environmental impact.
+                        </p>
+
+                        {/* Non-numeric sustainable benefit cards per safeguard 4 */}
+                        <div className="auth-benefit-cards">
+                            <div className="benefit-card">
+                                <div className="benefit-icon">
+                                    <i className="fas fa-certificate"></i>
+                                </div>
+                                <div className="benefit-info">
+                                    <span className="benefit-title">Verified Green Tech</span>
+                                    <span className="benefit-desc">Certified eco-efficiency standards</span>
+                                </div>
+                            </div>
+                            <div className="benefit-card">
+                                <div className="benefit-icon">
+                                    <i className="fas fa-recycle"></i>
+                                </div>
+                                <div className="benefit-info">
+                                    <span className="benefit-title">Circular Lifecycle</span>
+                                    <span className="benefit-desc">Low carbon footprint hardware</span>
+                                </div>
                             </div>
                         </div>
                     </div>
                 </div>
 
-                {/* Right Side: Form */}
+                {/* Right Side: Authentication Form */}
                 <div className="auth-form-side">
-                    <div className="form-wrapper">
-                        <div className="form-header">
-                            <h2 className="title">Sign In</h2>
-                            <p className="subtitle">Enter your credentials to manage your eco-impact.</p>
+                    <div className="auth-form-wrapper">
+                        {/* Mobile Brand Header */}
+                        <div className="auth-mobile-brand">
+                            <span className="mobile-brand-icon">
+                                <i className="fas fa-leaf"></i>
+                            </span>
+                            <span className="mobile-brand-title">TerraMart</span>
+                        </div>
+
+                        <div className="auth-form-header">
+                            <h2 className="auth-title">Welcome back!</h2>
+                            <p className="auth-subtitle">Sign in to continue exploring sustainable technology.</p>
                         </div>
 
                         {error && (
-                            <div className="error-alert">
-                                <i className="fas fa-exclamation-circle"></i>
+                            <div className="auth-alert auth-alert-error" role="alert">
+                                <i className="fas fa-circle-exclamation"></i>
                                 <span>{error}</span>
                             </div>
                         )}
 
-                        <form onSubmit={handleLogin} className="auth-form-modern">
-                            <div className="form-group">
-                                <label>Email Address</label>
-                                <div className="input-container">
-                                    <i className="fas fa-envelope"></i>
+                        {forgotMsg && (
+                            <div className="auth-alert auth-alert-info" role="status">
+                                <i className="fas fa-circle-info"></i>
+                                <span>{forgotMsg}</span>
+                            </div>
+                        )}
+
+                        <form onSubmit={handleLogin} className="auth-form-modern" noValidate={false}>
+                            <div className="auth-field-group">
+                                <label htmlFor="login-email" className="auth-label">Email Address</label>
+                                <div className="auth-input-wrap">
+                                    <span className="auth-input-icon" aria-hidden="true">
+                                        <i className="fas fa-envelope"></i>
+                                    </span>
                                     <input 
+                                        id="login-email"
                                         type="email" 
                                         placeholder="name@company.com" 
                                         value={email}
                                         onChange={(e) => setEmail(e.target.value)}
+                                        className="auth-input"
+                                        autoComplete="email"
                                         required 
                                     />
                                 </div>
                             </div>
-                            <div className="form-group">
-                                <label>Password</label>
-                                <div className="input-container">
-                                    <i className="fas fa-lock"></i>
+
+                            <div className="auth-field-group">
+                                <div className="auth-label-row">
+                                    <label htmlFor="login-password" className="auth-label">Password</label>
+                                    <button 
+                                        type="button" 
+                                        onClick={handleForgotPasswordClick}
+                                        className="auth-link-forgot"
+                                    >
+                                        Forgot password?
+                                    </button>
+                                </div>
+                                <div className="auth-input-wrap">
+                                    <span className="auth-input-icon" aria-hidden="true">
+                                        <i className="fas fa-lock"></i>
+                                    </span>
                                     <input 
+                                        id="login-password"
                                         type={showPassword ? 'text' : 'password'} 
                                         placeholder="••••••••" 
                                         value={password}
                                         onChange={(e) => setPassword(e.target.value)}
+                                        className="auth-input has-toggle"
+                                        autoComplete="current-password"
                                         required 
                                     />
+                                    {/* Safeguard 1: No tabIndex={-1}, accessible aria-label and keyboard-focusable */}
                                     <button
                                         type="button"
-                                        className="password-toggle"
+                                        className="auth-password-toggle"
                                         onClick={() => setShowPassword(p => !p)}
-                                        tabIndex={-1}
                                         aria-label={showPassword ? 'Hide password' : 'Show password'}
                                     >
-                                        <i className={`fas ${showPassword ? 'fa-eye-slash' : 'fa-eye'}`}></i>
+                                        <i className={`fas ${showPassword ? 'fa-eye-slash' : 'fa-eye'}`} aria-hidden="true"></i>
                                     </button>
-                                </div>
-                                <div className="form-extra">
-                                    <Link to="#" className="forgot-pass">Forgot password?</Link>
                                 </div>
                             </div>
 
-                            <button type="submit" className="submit-btn" disabled={isLoading}>
+                            <button type="submit" className="auth-btn-primary" disabled={isLoading}>
                                 {isLoading ? (
                                     <>
-                                        <div className="spinner-small"></div>
+                                        <div className="auth-spinner" aria-hidden="true"></div>
                                         <span>Signing In...</span>
                                     </>
                                 ) : (
                                     <>
                                         <span>Sign In</span>
-                                        <i className="fas fa-sign-in-alt"></i>
+                                        <i className="fas fa-arrow-right-to-bracket" aria-hidden="true"></i>
                                     </>
                                 )}
                             </button>
                         </form>
 
-                        {/* ── OR divider + Google button ── */}
-                        <div className="auth-divider">
-                            <span className="divider-line"></span>
-                            <span className="divider-text">OR</span>
-                            <span className="divider-line"></span>
+                        {/* Divider */}
+                        <div className="auth-divider" role="separator" aria-label="Alternative sign-in method">
+                            <span className="auth-divider-line"></span>
+                            <span className="auth-divider-text">OR CONTINUE WITH</span>
+                            <span className="auth-divider-line"></span>
                         </div>
 
+                        {/* Google Sign-In */}
                         <button
                             type="button"
-                            className="google-btn"
+                            className="auth-btn-google"
                             onClick={handleGoogleLogin}
                             disabled={isLoading}
                         >
-                            <svg className="google-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="20" height="20">
+                            <svg className="google-svg-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="20" height="20" aria-hidden="true">
                                 <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
                                 <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>
                                 <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>
@@ -224,8 +287,9 @@ const Login = () => {
                             <span>Continue with Google</span>
                         </button>
 
-                        <p className="footer-text">
-                            New here? <Link to="/signup" className="link">Create an account</Link>
+                        <p className="auth-footer-prompt">
+                            New to TerraMart?{' '}
+                            <Link to="/signup" className="auth-accent-link">Create an account</Link>
                         </p>
                     </div>
                 </div>
