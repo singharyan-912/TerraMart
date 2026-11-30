@@ -1,11 +1,11 @@
-# Verdant
+# TerraMart
 
 ## Live Website
 https://test-21190.web.app
 
 # Project Overview
 
-**Verdant** is an online platform designed to promote eco-friendly products by connecting vendors who sell green technology with customers who want to make sustainable purchases.
+**TerraMart** is an online platform designed to promote eco-friendly products by connecting vendors who sell green technology with customers who want to make sustainable purchases.
 
 The platform allows customers to browse and purchase environmentally friendly products, vendors to manage their product listings and orders, and administrators to oversee users, products, and system settings.
 
