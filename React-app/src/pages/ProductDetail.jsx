@@ -1,22 +1,68 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { database, ref, get } from '../firebase/config';
 import { useCart } from '../context/CartContext';
 import { useWishlist } from '../context/WishlistContext';
 import Navbar from '../component/Navbar';
 import ProductCard from '../component/ProductCard';
-import LoadingSpinner from '../component/LoadingSpinner';
-import '../index.css';
+import '../assets/css/productdetail.css';
 
+// ─── Eco Rating Helper ─────────────────────────────────────────────────────────
+const getEcoInfo = (score) => {
+    const n = parseFloat(score) || 0;
+    if (n >= 9) return { color: '#0CAF78', bg: '#E9F5EE', border: '#0CAF7840', label: 'Excellent Sustainability', icon: 'fa-seedling' };
+    if (n >= 7) return { color: '#059669', bg: '#F0FDF4', border: '#05966940', label: 'High Eco Impact', icon: 'fa-leaf' };
+    if (n >= 5) return { color: '#D97706', bg: '#FFFBEB', border: '#D9770640', label: 'Sustainable Choice', icon: 'fa-recycle' };
+    return { color: '#EF4444', bg: '#FEF2F2', border: '#EF444440', label: 'Basic Eco Standard', icon: 'fa-info-circle' };
+};
+
+// ─── Accordion Row ─────────────────────────────────────────────────────────────
+const AccordionItem = ({ icon, title, children, defaultOpen = false }) => {
+    const [open, setOpen] = useState(defaultOpen);
+
+    return (
+        <div className="pd-accordion-item">
+            <button
+                type="button"
+                className="pd-accordion-trigger"
+                onClick={() => setOpen(o => !o)}
+                aria-expanded={open}
+            >
+                <span className="pd-accordion-title">
+                    <i className={`fas ${icon}`} aria-hidden="true"></i>
+                    {title}
+                </span>
+                <i className={`fas fa-chevron-down pd-accordion-chevron ${open ? 'open' : ''}`} aria-hidden="true"></i>
+            </button>
+            {open && (
+                <div className="pd-accordion-body">
+                    {children}
+                </div>
+            )}
+        </div>
+    );
+};
+
+// ─── Product Spec Table ────────────────────────────────────────────────────────
+const SpecTable = ({ rows }) => (
+    <div className="pd-spec-table">
+        {rows.map(([key, val]) => (
+            <div key={key} className="pd-spec-row">
+                <span className="pd-spec-key">{key}</span>
+                <span className="pd-spec-val">{val}</span>
+            </div>
+        ))}
+    </div>
+);
+
+// ─── Main Component ────────────────────────────────────────────────────────────
 const ProductDetail = () => {
     const { id } = useParams();
     const navigate = useNavigate();
 
-    // ── Cart & Wishlist ──────────────────────────────────────
     const { addToCart } = useCart();
     const { toggleWishlist, isInWishlist } = useWishlist();
 
-    // ── Local State ──────────────────────────────────────────
     const [product, setProduct] = useState(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(null);
@@ -24,30 +70,38 @@ const ProductDetail = () => {
     const [toastMessage, setToastMessage] = useState('');
     const [similarProducts, setSimilarProducts] = useState([]);
     const [similarLoading, setSimilarLoading] = useState(false);
+    const [imgError, setImgError] = useState(false);
 
     const inWishlist = product ? isInWishlist(product.id) : false;
 
+    // ── Toast helper ───────────────────────────────────────────────────────────
+    const showToast = useCallback((msg) => {
+        setToastMessage(msg);
+        setTimeout(() => setToastMessage(''), 2400);
+    }, []);
+
+    // ── Fetch product ──────────────────────────────────────────────────────────
     useEffect(() => {
         const fetchProduct = async () => {
             try {
-                const productRef = ref(database, `products/${id}`);
-                const snapshot = await get(productRef);
+                setLoading(true);
+                setError(null);
+                setImgError(false);
 
-                if (snapshot.exists()) {
-                    const data = snapshot.val();
+                const snap = await get(ref(database, `products/${id}`));
+
+                if (snap.exists()) {
+                    const d = snap.val();
                     setProduct({
                         id,
-                        ...data,
-                        displayName: data.productName || data.name || 'Eco Product',
-                        displayPrice: data.price || '0.00',
-                        displayCategory: data.category || 'Environmental',
-                        displayEcoRating: data.ecoRating || '8',
+                        ...d,
+                        displayName: d.productName || d.name || 'Eco Product',
+                        displayPrice: d.price || '0.00',
+                        displayCategory: d.category || 'Environmental',
+                        displayEcoRating: d.ecoRating || '8',
                         displayImage:
-                            data.productImage ||
-                            data.imageURL ||
-                            data.imageUrl ||
-                            data.image ||
-                            'https://images.unsplash.com/photo-1542601906990-b4d3fb778b09?auto=format&fit=crop&q=80&w=800',
+                            d.productImage || d.imageURL || d.imageUrl || d.image ||
+                            '/asset/green.jpg',
                     });
                 } else {
                     setError('Product not found');
@@ -64,7 +118,7 @@ const ProductDetail = () => {
         window.scrollTo(0, 0);
     }, [id]);
 
-    // ── Similar Products ──────────────────────────────────────
+    // ── Fetch similar products ─────────────────────────────────────────────────
     useEffect(() => {
         if (!product) return;
 
@@ -75,11 +129,11 @@ const ProductDetail = () => {
                 if (!snap.exists()) return;
 
                 const allData = snap.val();
-                const currentEco = parseInt(product.displayEcoRating) || 8;
+                const currentEco = parseFloat(product.displayEcoRating) || 8;
                 const currentCat = (product.displayCategory || '').toLowerCase();
 
                 const similar = Object.keys(allData)
-                    .filter(key => key !== id)   // exclude current
+                    .filter(key => key !== id)
                     .map(key => {
                         const d = allData[key];
                         return {
@@ -93,11 +147,11 @@ const ProductDetail = () => {
                     })
                     .filter(p => {
                         const sameCategory = (p.displayCategory || '').toLowerCase() === currentCat;
-                        const ecoScore = parseInt(p.displayEcoRating) || 0;
+                        const ecoScore = parseFloat(p.displayEcoRating) || 0;
                         const nearEco = Math.abs(ecoScore - currentEco) <= 2;
                         return sameCategory || nearEco;
                     })
-                    .slice(0, 8);  // max 8 similar products
+                    .slice(0, 8);
 
                 setSimilarProducts(similar);
             } catch (err) {
@@ -110,21 +164,7 @@ const ProductDetail = () => {
         fetchSimilar();
     }, [product, id]);
 
-    // ── Helpers ──────────────────────────────────────────────
-    const showToast = (msg) => {
-        setToastMessage(msg);
-        setTimeout(() => setToastMessage(''), 2200);
-    };
-
-    const getEcoInfo = (score) => {
-        const n = parseInt(score);
-        if (n >= 9) return { color: '#10b981', label: 'Excellent Sustainability', light: '#ecfdf5', icon: 'fa-leaf' };
-        if (n >= 7) return { color: '#059669', label: 'High Eco Impact', light: '#f0fdf4', icon: 'fa-check-circle' };
-        if (n >= 5) return { color: '#d97706', label: 'Sustainable Choice', light: '#fffbeb', icon: 'fa-recycle' };
-        return { color: '#ef4444', label: 'Basic Eco Standard', light: '#fef2f2', icon: 'fa-info-circle' };
-    };
-
-    // ── Handlers ─────────────────────────────────────────────
+    // ── Handlers ───────────────────────────────────────────────────────────────
     const handleAddToCart = () => {
         addToCart(product);
         setAddedToCart(true);
@@ -134,27 +174,39 @@ const ProductDetail = () => {
 
     const handleWishlist = () => {
         toggleWishlist(product.id);
-        showToast(
-            inWishlist
-                ? `💔 Removed from wishlist`
-                : `❤️ Added to wishlist!`
-        );
+        showToast(inWishlist ? '💔 Removed from wishlist' : '❤️ Added to wishlist!');
     };
 
-    // ── Render States ────────────────────────────────────────
-    if (loading) return <div className="detail-loading-screen"><Navbar /><LoadingSpinner /></div>;
+    // ── Loading State ──────────────────────────────────────────────────────────
+    if (loading) {
+        return (
+            <div className="product-detail-page">
+                <Navbar />
+                <div className="pd-loading-wrapper">
+                    <div className="pd-spinner" aria-hidden="true"></div>
+                    <p>Loading sustainable goodness…</p>
+                </div>
+            </div>
+        );
+    }
 
+    // ── Error State ────────────────────────────────────────────────────────────
     if (error || !product) {
         return (
-            <div className="error-page">
+            <div className="product-detail-page">
                 <Navbar />
-                <div className="container error-content">
-                    <div className="error-card">
-                        <div className="error-icon">😕</div>
-                        <h1>{error || 'Product Not Found'}</h1>
+                <div className="pd-error-wrapper">
+                    <div className="pd-error-card">
+                        <span className="pd-error-icon" aria-hidden="true">😕</span>
+                        <h2>{error || 'Product Not Found'}</h2>
                         <p>The product you're looking for might have been removed or is temporarily unavailable.</p>
-                        <button onClick={() => navigate('/customer')} className="back-home-btn">
-                            <i className="fas fa-arrow-left"></i> Back to Marketplace
+                        <button
+                            type="button"
+                            className="pd-back-mkt-btn"
+                            onClick={() => navigate('/customer')}
+                        >
+                            <i className="fas fa-arrow-left" aria-hidden="true"></i>
+                            Back to Marketplace
                         </button>
                     </div>
                 </div>
@@ -164,479 +216,371 @@ const ProductDetail = () => {
 
     const eco = getEcoInfo(product.displayEcoRating);
 
+    // ── Build specification rows from whatever data exists ─────────────────────
+    const specRows = [
+        product.displayCategory && ['Category', product.displayCategory],
+        product.displayEcoRating && ['Eco Score', `${product.displayEcoRating} / 10`],
+        product.brand && ['Brand', product.brand],
+        product.model && ['Model', product.model],
+        product.material && ['Material', product.material],
+        product.weight && ['Weight', product.weight],
+        product.dimensions && ['Dimensions', product.dimensions],
+        product.warranty && ['Warranty', product.warranty],
+        product.origin && ['Origin', product.origin],
+        product.sku && ['SKU', product.sku],
+    ].filter(Boolean);
+
     return (
         <div className="product-detail-page">
             <Navbar />
 
             {/* Toast Notification */}
             {toastMessage && (
-                <div className="detail-toast">
+                <div className="pd-toast" role="alert" aria-live="polite">
                     {toastMessage}
                 </div>
             )}
 
-            <main className="container detail-container fade-in">
-                <button onClick={() => navigate(-1)} className="back-nav-link">
-                    <i className="fas fa-arrow-left"></i> Back to results
-                </button>
+            <main className="pd-container pd-fade-in">
+                {/* ── Breadcrumbs & Back Bar ───────────────────────────────── */}
+                <div className="pd-breadcrumbs-bar">
+                    <nav aria-label="Breadcrumb">
+                        <ol className="pd-breadcrumb-trail">
+                            <li>
+                                <button type="button" className="pd-breadcrumb-link" onClick={() => navigate('/')}>
+                                    Home
+                                </button>
+                            </li>
+                            <li>
+                                <button type="button" className="pd-breadcrumb-link" onClick={() => navigate('/customer')}>
+                                    Marketplace
+                                </button>
+                            </li>
+                            <li>
+                                <button
+                                    type="button"
+                                    className="pd-breadcrumb-link"
+                                    onClick={() => navigate(`/customer?category=${encodeURIComponent(product.displayCategory)}`)}
+                                >
+                                    {product.displayCategory}
+                                </button>
+                            </li>
+                            <li>
+                                <span className="pd-breadcrumb-current" title={product.displayName}>
+                                    {product.displayName}
+                                </span>
+                            </li>
+                        </ol>
+                    </nav>
 
-                <div className="detail-grid">
-                    {/* Left: Product Image */}
-                    <div className="detail-media">
-                        <div className="image-display-wrapper">
-                            <img
-                                src={product.displayImage}
-                                alt={product.displayName}
-                                className="main-product-image"
-                                onError={(e) => {
-                                    e.target.onerror = null;
-                                    e.target.src = 'https://images.unsplash.com/photo-1542601906990-b4d3fb778b09?auto=format&fit=crop&q=80&w=800';
-                                }}
-                            />
-                            <div className="image-overlay-badge" style={{ backgroundColor: eco.light, color: eco.color }}>
-                                <i className={`fas ${eco.icon}`}></i>
-                                <span>{product.displayEcoRating}/10 Eco Score</span>
+                    <button
+                        type="button"
+                        className="pd-back-btn"
+                        onClick={() => navigate(-1)}
+                        aria-label="Go back to previous page"
+                    >
+                        <i className="fas fa-arrow-left" aria-hidden="true"></i>
+                        Back to Results
+                    </button>
+                </div>
+
+                {/* ── Main Product Grid ────────────────────────────────────── */}
+                <div className="pd-product-grid">
+                    {/* LEFT: Gallery */}
+                    <section className="pd-gallery" aria-label="Product images">
+                        <div className="pd-main-image-wrap">
+                            {imgError ? (
+                                <div className="pd-image-placeholder">
+                                    <i className="fas fa-image" aria-hidden="true"></i>
+                                    <span>Image Unavailable</span>
+                                </div>
+                            ) : (
+                                <img
+                                    src={product.displayImage}
+                                    alt={product.displayName}
+                                    className="pd-main-image"
+                                    onError={() => setImgError(true)}
+                                />
+                            )}
+
+                            {/* Eco Score Badge */}
+                            <div
+                                className="pd-eco-badge-overlay"
+                                style={{ background: eco.bg, color: eco.color }}
+                                aria-label={`Eco Score: ${product.displayEcoRating} out of 10 — ${eco.label}`}
+                            >
+                                <i className={`fas ${eco.icon}`} aria-hidden="true"></i>
+                                <span>{product.displayEcoRating}/10 · {eco.label}</span>
                             </div>
                         </div>
-                    </div>
+                    </section>
 
-                    {/* Right: Product Info */}
-                    <div className="detail-info">
-                        <div className="info-header">
-                            <span className="info-cat-tag">{product.displayCategory}</span>
-                            <div className="stock-status">
-                                <span className="status-dot"></span> In Stock
+                    {/* RIGHT: Product Info Panel */}
+                    <section className="pd-info-panel" aria-label="Product information">
+                        {/* Category & Availability */}
+                        <div className="pd-info-top-row">
+                            <span className="pd-category-badge">
+                                <i className="fas fa-tag" aria-hidden="true"></i>
+                                {product.displayCategory}
+                            </span>
+                            <span className="pd-availability-tag in-stock" aria-label="Product is in stock">
+                                <span className="pd-pulse-dot" aria-hidden="true"></span>
+                                In Stock
+                            </span>
+                        </div>
+
+                        {/* Product Title */}
+                        <h1 className="pd-product-title">{product.displayName}</h1>
+
+                        {/* Price */}
+                        <div className="pd-price-block">
+                            <div className="pd-price-main">
+                                <span className="pd-price-currency" aria-hidden="true">$</span>
+                                <span className="pd-price-amount">{product.displayPrice}</span>
+                            </div>
+                            <span className="pd-price-note">
+                                Excl. applicable taxes &amp; shipping
+                            </span>
+                        </div>
+
+                        {/* Eco / Sustainability Card */}
+                        <div className="pd-eco-section">
+                            <div
+                                className="pd-eco-card"
+                                style={{ background: eco.bg, borderColor: eco.border }}
+                            >
+                                <div className="pd-eco-card-header">
+                                    <div className="pd-eco-label-group">
+                                        <i className={`fas ${eco.icon}`} style={{ color: eco.color }} aria-hidden="true"></i>
+                                        <span className="pd-eco-label-text" style={{ color: eco.color }}>
+                                            {eco.label}
+                                        </span>
+                                    </div>
+                                    <div
+                                        className="pd-eco-score-pill"
+                                        style={{ background: 'rgba(255,255,255,.65)', color: eco.color }}
+                                        aria-label={`Eco score ${product.displayEcoRating} out of 10`}
+                                    >
+                                        <span className="pd-score-num">{product.displayEcoRating}</span>
+                                        <span className="pd-score-denom">/10</span>
+                                    </div>
+                                </div>
+
+                                <p className="pd-eco-description">
+                                    {product.sustainability ||
+                                        product.ecoDescription ||
+                                        'This product has been verified to meet TerraMart sustainability standards — including low-impact manufacturing, circular material sourcing, and reduced carbon footprint.'}
+                                </p>
+
+                                {/* Only render eco attribute chips if the data actually exists */}
+                                {(product.material || product.certifications || product.carbonImpact) && (
+                                    <div className="pd-eco-attrs">
+                                        {product.material && (
+                                            <span className="pd-eco-attr-chip" style={{ color: eco.color }}>
+                                                <i className="fas fa-layer-group" aria-hidden="true"></i>
+                                                {product.material}
+                                            </span>
+                                        )}
+                                        {product.certifications && (
+                                            <span className="pd-eco-attr-chip" style={{ color: eco.color }}>
+                                                <i className="fas fa-certificate" aria-hidden="true"></i>
+                                                {product.certifications}
+                                            </span>
+                                        )}
+                                        {product.carbonImpact && (
+                                            <span className="pd-eco-attr-chip" style={{ color: eco.color }}>
+                                                <i className="fas fa-cloud" aria-hidden="true"></i>
+                                                {product.carbonImpact}
+                                            </span>
+                                        )}
+                                    </div>
+                                )}
                             </div>
                         </div>
 
-                        <h1 className="info-title">{product.displayName}</h1>
-
-                        <div className="info-price-row">
-                            <div className="info-price">
-                                <span className="p-currency">$</span>
-                                <span className="p-value">{product.displayPrice}</span>
-                            </div>
-                            <div className="tax-info">Excl. shipping and local taxes</div>
-                        </div>
-
-                        <div className="sustainability-box" style={{ borderColor: eco.color + '40', background: eco.light }}>
-                            <div className="sus-header">
-                                <i className={`fas ${eco.icon}`} style={{ color: eco.color }}></i>
-                                <span style={{ color: eco.color, fontWeight: 700 }}>{eco.label}</span>
-                            </div>
-                            <p>This product utilizes sustainable materials and low-impact manufacturing processes to reduce its carbon footprint.</p>
-                        </div>
-
-                        <div className="info-description">
-                            <h3>Product Description</h3>
-                            <p>
+                        {/* Product Description */}
+                        <div className="pd-description-block">
+                            <p className="pd-block-heading">
+                                <i className="fas fa-align-left" aria-hidden="true"></i>
+                                Product Description
+                            </p>
+                            <p className="pd-description-text">
                                 {product.description ||
-                                    'No detailed description available for this product yet. However, like all products in our marketplace, it has been vetted for its environmental impact and sustainability standards.'}
+                                    'No detailed description is available for this product yet. Like all products in the TerraMart marketplace, it has been vetted for environmental impact and sustainability standards.'}
                             </p>
                         </div>
 
-                        {/* ── Action Buttons ── */}
-                        <div className="action-row">
-                            <button
-                                className={`primary-add-btn ${addedToCart ? 'primary-add-btn--added' : ''}`}
-                                onClick={handleAddToCart}
-                                disabled={addedToCart}
-                            >
-                                <i className={`fas ${addedToCart ? 'fa-check' : 'fa-shopping-cart'}`}></i>
-                                <span>{addedToCart ? 'Added to Cart!' : 'Add to Cart'}</span>
-                            </button>
+                        {/* Purchase Actions */}
+                        <div className="pd-purchase-section">
+                            <div className="pd-action-row">
+                                <button
+                                    type="button"
+                                    className={`pd-add-to-cart-btn ${addedToCart ? 'added' : ''}`}
+                                    onClick={handleAddToCart}
+                                    disabled={addedToCart}
+                                    aria-label={addedToCart ? 'Product added to cart' : `Add ${product.displayName} to cart`}
+                                >
+                                    <i
+                                        className={`fas ${addedToCart ? 'fa-check' : 'fa-shopping-cart'}`}
+                                        aria-hidden="true"
+                                    ></i>
+                                    <span>{addedToCart ? 'Added to Cart!' : 'Add to Cart'}</span>
+                                </button>
 
-                            <button
-                                className={`secondary-wish-btn ${inWishlist ? 'secondary-wish-btn--active' : ''}`}
-                                title={inWishlist ? 'Remove from Wishlist' : 'Add to Wishlist'}
-                                onClick={handleWishlist}
-                                aria-label={inWishlist ? 'Remove from Wishlist' : 'Add to Wishlist'}
-                            >
-                                <i className={inWishlist ? 'fas fa-heart' : 'far fa-heart'}></i>
-                            </button>
+                                <button
+                                    type="button"
+                                    className={`pd-wishlist-btn ${inWishlist ? 'active' : ''}`}
+                                    title={inWishlist ? 'Remove from Wishlist' : 'Add to Wishlist'}
+                                    onClick={handleWishlist}
+                                    aria-label={inWishlist ? `Remove ${product.displayName} from wishlist` : `Add ${product.displayName} to wishlist`}
+                                    aria-pressed={inWishlist}
+                                >
+                                    <i className={inWishlist ? 'fas fa-heart' : 'far fa-heart'} aria-hidden="true"></i>
+                                </button>
+                            </div>
                         </div>
 
-                        <div className="product-highlights">
-                            <div className="highlight-item">
-                                <i className="fas fa-shipping-fast"></i>
-                                <div>
-                                    <strong>Carbon Neutral Shipping</strong>
-                                    <span>Offsetting CO2 for every delivery</span>
+                        {/* Product Highlights / Benefits */}
+                        <div className="pd-highlights-grid">
+                            <div className="pd-highlight-cell">
+                                <div className="pd-highlight-icon" aria-hidden="true">
+                                    <i className="fas fa-truck-fast"></i>
+                                </div>
+                                <div className="pd-highlight-text">
+                                    <strong>Carbon-Neutral Shipping</strong>
+                                    <span>CO₂ offset for every delivery</span>
                                 </div>
                             </div>
-                            <div className="highlight-item">
-                                <i className="fas fa-undo"></i>
-                                <div>
+
+                            <div className="pd-highlight-cell">
+                                <div className="pd-highlight-icon" aria-hidden="true">
+                                    <i className="fas fa-rotate-left"></i>
+                                </div>
+                                <div className="pd-highlight-text">
                                     <strong>Eco-Friendly Returns</strong>
-                                    <span>30-day circular return policy</span>
+                                    <span>Circular return handling</span>
+                                </div>
+                            </div>
+
+                            <div className="pd-highlight-cell">
+                                <div className="pd-highlight-icon" aria-hidden="true">
+                                    <i className="fas fa-shield-halved"></i>
+                                </div>
+                                <div className="pd-highlight-text">
+                                    <strong>Verified Eco Rating</strong>
+                                    <span>Independently assessed products</span>
+                                </div>
+                            </div>
+
+                            <div className="pd-highlight-cell">
+                                <div className="pd-highlight-icon" aria-hidden="true">
+                                    <i className="fas fa-lock"></i>
+                                </div>
+                                <div className="pd-highlight-text">
+                                    <strong>Secure Checkout</strong>
+                                    <span>Encrypted payment processing</span>
                                 </div>
                             </div>
                         </div>
-                    </div>
+                    </section>
                 </div>
 
-                {/* ── Similar Products ── */}
+                {/* ── Specifications & Additional Info Section ─────────────── */}
+                {(product.description || specRows.length > 0 || product.sustainability) && (
+                    <div className="pd-specs-section">
+                        <div className="pd-specs-header">
+                            <div className="pd-specs-header-icon" aria-hidden="true">
+                                <i className="fas fa-list-ul"></i>
+                            </div>
+                            <h2>Product Information</h2>
+                        </div>
+
+                        <div className="pd-specs-body">
+                            {/* Product Description accordion — always shown */}
+                            <AccordionItem
+                                icon="fa-align-left"
+                                title="Full Product Description"
+                                defaultOpen={true}
+                            >
+                                <p>{product.description ||
+                                    'No detailed description is available for this product yet. Like all products in the TerraMart marketplace, it has been vetted for environmental impact and sustainability standards.'}</p>
+                            </AccordionItem>
+
+                            {/* Technical Specifications — only if spec rows exist */}
+                            {specRows.length > 0 && (
+                                <AccordionItem icon="fa-microchip" title="Technical Specifications" defaultOpen={false}>
+                                    <SpecTable rows={specRows} />
+                                </AccordionItem>
+                            )}
+
+                            {/* Sustainability Details — only if sustainability data exists */}
+                            {(product.sustainability || product.ecoDescription || product.carbonImpact || product.material || product.certifications) && (
+                                <AccordionItem icon="fa-leaf" title="Sustainability Details" defaultOpen={false}>
+                                    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                                        {product.sustainability && <p>{product.sustainability}</p>}
+                                        {product.ecoDescription && <p>{product.ecoDescription}</p>}
+
+                                        {(product.material || product.certifications || product.carbonImpact) && (
+                                            <SpecTable rows={[
+                                                product.material && ['Material', product.material],
+                                                product.certifications && ['Certifications', product.certifications],
+                                                product.carbonImpact && ['Carbon Impact', product.carbonImpact],
+                                            ].filter(Boolean)} />
+                                        )}
+                                    </div>
+                                </AccordionItem>
+                            )}
+
+                            {/* Shipping & Returns */}
+                            <AccordionItem icon="fa-truck-fast" title="Shipping & Returns" defaultOpen={false}>
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                                    <p>All orders include carbon-neutral delivery. Exact shipping timelines and fees are calculated during checkout based on your location.</p>
+                                    <p>Returns are handled through our circular economy program, minimising waste and environmental impact.</p>
+                                </div>
+                            </AccordionItem>
+                        </div>
+                    </div>
+                )}
+
+                {/* ── Similar Eco-Products Section ─────────────────────────── */}
                 {(similarProducts.length > 0 || similarLoading) && (
-                    <div className="similar-section">
-                        <div className="similar-header">
-                            <div className="similar-header__left">
-                                <h2 className="similar-title">
-                                    <i className="fas fa-leaf"></i>
+                    <div className="pd-similar-section">
+                        <div className="pd-similar-header">
+                            <div className="pd-similar-header-left">
+                                <h2 className="pd-similar-title">
+                                    <i className="fas fa-leaf" aria-hidden="true"></i>
                                     Similar Eco-Products
                                 </h2>
-                                <p className="similar-subtitle">
-                                    More products in {product.displayCategory} or with similar eco scores
+                                <p className="pd-similar-subtitle">
+                                    More in {product.displayCategory} or with comparable sustainability ratings
                                 </p>
                             </div>
-                            <button className="similar-see-all" onClick={() => navigate('/customer')}>
-                                View All <i className="fas fa-arrow-right"></i>
+                            <button
+                                type="button"
+                                className="pd-similar-view-all"
+                                onClick={() => navigate('/customer')}
+                                aria-label="View all products in marketplace"
+                            >
+                                View All
+                                <i className="fas fa-arrow-right" aria-hidden="true"></i>
                             </button>
                         </div>
 
                         {similarLoading ? (
-                            <div className="similar-loading">
-                                <div className="similar-spinner"></div>
+                            <div className="pd-similar-loading" aria-label="Loading similar products">
+                                <div className="pd-similar-spinner" aria-hidden="true"></div>
                                 <span>Finding similar products…</span>
                             </div>
                         ) : (
-                            <div className="similar-scroll-track">
-                                <div className="similar-cards-row">
-                                    {similarProducts.map(p => (
-                                        <div key={p.id} className="similar-card-wrap">
-                                            <ProductCard product={p} />
-                                        </div>
-                                    ))}
-                                </div>
+                            <div className="pd-similar-grid">
+                                {similarProducts.map(p => (
+                                    <ProductCard key={p.id} product={p} />
+                                ))}
                             </div>
                         )}
                     </div>
                 )}
             </main>
-
-            <style>{`
-                .product-detail-page {
-                    min-height: 100vh;
-                    background: #f8fafc;
-                    padding-top: 100px;
-                    padding-bottom: 60px;
-                }
-
-                .detail-container { max-width: 1200px; margin: 0 auto; }
-
-                .back-nav-link {
-                    display: flex;
-                    align-items: center;
-                    gap: 8px;
-                    background: none;
-                    border: none;
-                    color: #64748b;
-                    font-weight: 600;
-                    margin-bottom: 24px;
-                    cursor: pointer;
-                    transition: color 0.2s;
-                    padding: 0;
-                    font-size: 0.95rem;
-                }
-                .back-nav-link:hover { color: #10b981; }
-
-                .detail-grid {
-                    display: grid;
-                    grid-template-columns: 1.2fr 1fr;
-                    gap: 48px;
-                    background: white;
-                    padding: 40px;
-                    border-radius: 24px;
-                    box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.05);
-                }
-                @media (max-width: 991px) {
-                    .detail-grid { grid-template-columns: 1fr; gap: 32px; padding: 24px; }
-                }
-
-                .image-display-wrapper {
-                    position: relative;
-                    border-radius: 16px;
-                    overflow: hidden;
-                    background: #f1f5f9;
-                    box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1);
-                    height: 500px;
-                }
-                .main-product-image { width: 100%; height: 100%; object-fit: cover; }
-
-                .image-overlay-badge {
-                    position: absolute;
-                    top: 20px; left: 20px;
-                    padding: 8px 16px;
-                    border-radius: 50px;
-                    font-weight: 700;
-                    font-size: 0.9rem;
-                    display: flex;
-                    align-items: center;
-                    gap: 8px;
-                    box-shadow: 0 4px 12px rgba(0,0,0,0.1);
-                    backdrop-filter: blur(4px);
-                }
-
-                .info-header {
-                    display: flex;
-                    justify-content: space-between;
-                    align-items: center;
-                    margin-bottom: 12px;
-                }
-                .info-cat-tag {
-                    font-size: 0.75rem;
-                    text-transform: uppercase;
-                    background: #f1f5f9;
-                    color: #475569;
-                    padding: 4px 12px;
-                    border-radius: 6px;
-                    font-weight: 800;
-                    letter-spacing: 0.05em;
-                }
-                .stock-status {
-                    font-size: 0.85rem;
-                    color: #10b981;
-                    font-weight: 600;
-                    display: flex;
-                    align-items: center;
-                    gap: 6px;
-                }
-                .status-dot {
-                    width: 8px; height: 8px;
-                    background: #10b981;
-                    border-radius: 50%;
-                    display: inline-block;
-                    animation: pulse-dot 2s ease-in-out infinite;
-                }
-                @keyframes pulse-dot {
-                    0%, 100% { box-shadow: 0 0 0 0 rgba(16,185,129,0.4); }
-                    50% { box-shadow: 0 0 0 5px rgba(16,185,129,0); }
-                }
-
-                .info-title {
-                    font-size: 2.2rem;
-                    color: #0f172a;
-                    font-weight: 800;
-                    margin-bottom: 24px;
-                    line-height: 1.15;
-                }
-                @media (max-width: 480px) { .info-title { font-size: 1.6rem; } }
-
-                .info-price-row { margin-bottom: 28px; }
-                .info-price { display: flex; align-items: flex-start; color: #0f172a; margin-bottom: 4px; }
-                .p-currency { font-size: 1.25rem; font-weight: 600; margin-top: 0.25rem; }
-                .p-value { font-size: 2.75rem; font-weight: 900; letter-spacing: -0.05em; }
-                @media (max-width: 480px) { .p-value { font-size: 2rem; } }
-                .tax-info { font-size: 0.8rem; color: #94a3b8; }
-
-                .sustainability-box {
-                    padding: 20px;
-                    border-radius: 16px;
-                    border: 1.5px solid transparent;
-                    margin-bottom: 28px;
-                }
-                .sus-header { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
-                .sustainability-box p { font-size: 0.9rem; color: #475569; margin: 0; line-height: 1.6; }
-
-                .info-description h3 { font-size: 1.1rem; color: #0f172a; margin-bottom: 12px; }
-                .info-description p { font-size: 0.975rem; color: #64748b; line-height: 1.7; margin-bottom: 28px; }
-
-                /* ── Action Row ── */
-                .action-row {
-                    display: flex;
-                    gap: 16px;
-                    margin-bottom: 36px;
-                }
-
-                .primary-add-btn {
-                    flex: 1;
-                    height: 54px;
-                    background: #10b981;
-                    color: white;
-                    border: none;
-                    border-radius: 12px;
-                    font-weight: 700;
-                    font-size: 1rem;
-                    display: flex;
-                    align-items: center;
-                    justify-content: center;
-                    gap: 12px;
-                    cursor: pointer;
-                    transition: all 0.25s ease;
-                    box-shadow: 0 4px 14px rgba(16, 185, 129, 0.35);
-                }
-                .primary-add-btn:hover:not(:disabled) {
-                    background: #059669;
-                    transform: translateY(-2px);
-                    box-shadow: 0 8px 20px rgba(16, 185, 129, 0.45);
-                }
-                .primary-add-btn--added {
-                    background: #059669 !important;
-                    transform: none !important;
-                }
-                .primary-add-btn:disabled { cursor: not-allowed; opacity: 0.85; }
-
-                .secondary-wish-btn {
-                    width: 54px;
-                    height: 54px;
-                    border: 2px solid #e2e8f0;
-                    border-radius: 12px;
-                    background: white;
-                    color: #64748b;
-                    display: flex;
-                    align-items: center;
-                    justify-content: center;
-                    font-size: 1.25rem;
-                    cursor: pointer;
-                    transition: all 0.25s ease;
-                    flex-shrink: 0;
-                }
-                .secondary-wish-btn:hover { border-color: #ef4444; color: #ef4444; transform: scale(1.05); }
-                .secondary-wish-btn--active {
-                    border-color: #ef4444 !important;
-                    color: #ef4444 !important;
-                    background: #fef2f2 !important;
-                }
-
-                /* ── Toast ── */
-                .detail-toast {
-                    position: fixed;
-                    bottom: 32px;
-                    left: 50%;
-                    transform: translateX(-50%);
-                    background: #0f172a;
-                    color: white;
-                    padding: 14px 28px;
-                    border-radius: 50px;
-                    font-weight: 600;
-                    font-size: 0.95rem;
-                    z-index: 9999;
-                    animation: toastIn 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
-                    box-shadow: 0 10px 30px rgba(0,0,0,0.2);
-                    white-space: nowrap;
-                }
-                @keyframes toastIn {
-                    from { opacity: 0; transform: translateX(-50%) translateY(20px) scale(0.9); }
-                    to { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
-                }
-
-                /* ── Highlights ── */
-                .product-highlights {
-                    display: grid;
-                    grid-template-columns: 1fr 1fr;
-                    gap: 20px;
-                    padding-top: 28px;
-                    border-top: 1px solid #f1f5f9;
-                }
-                @media (max-width: 480px) { .product-highlights { grid-template-columns: 1fr; } }
-                .highlight-item { display: flex; gap: 12px; }
-                .highlight-item i { font-size: 1.25rem; color: #10b981; margin-top: 3px; flex-shrink: 0; }
-                .highlight-item strong { display: block; font-size: 0.85rem; color: #0f172a; margin-bottom: 2px; }
-                .highlight-item span { font-size: 0.75rem; color: #94a3b8; }
-
-                /* ── Error State ── */
-                .error-content { display: flex; justify-content: center; padding-top: 60px; }
-                .error-card { text-align: center; max-width: 400px; }
-                .error-icon { font-size: 4rem; margin-bottom: 20px; }
-                .error-card h1 { font-size: 1.5rem; color: #1e293b; margin-bottom: 12px; }
-                .error-card p { color: #64748b; line-height: 1.6; margin-bottom: 24px; }
-                .back-home-btn {
-                    padding: 12px 28px;
-                    background: #10b981;
-                    color: white;
-                    border: none;
-                    border-radius: 10px;
-                    font-weight: 700;
-                    cursor: pointer;
-                    display: inline-flex;
-                    align-items: center;
-                    gap: 8px;
-                    transition: all 0.2s;
-                }
-                .back-home-btn:hover { background: #059669; transform: translateY(-1px); }
-
-                .detail-loading-screen { min-height: 100vh; background: #f8fafc; padding-top: 100px; }
-
-                /* ── Similar Products ── */
-                .similar-section {
-                    margin-top: 56px;
-                    padding-top: 40px;
-                    border-top: 1px solid #e2e8f0;
-                }
-                .similar-header {
-                    display: flex;
-                    justify-content: space-between;
-                    align-items: flex-end;
-                    margin-bottom: 28px;
-                    flex-wrap: wrap;
-                    gap: 12px;
-                }
-                .similar-header__left {}
-                .similar-title {
-                    font-size: 1.5rem;
-                    font-weight: 800;
-                    color: #0f172a;
-                    display: flex;
-                    align-items: center;
-                    gap: 10px;
-                    margin-bottom: 4px;
-                }
-                .similar-title i { color: #10b981; font-size: 1.2rem; }
-                .similar-subtitle { font-size: 0.875rem; color: #64748b; margin: 0; }
-                .similar-see-all {
-                    display: flex; align-items: center; gap: 6px;
-                    padding: 8px 18px;
-                    background: white; color: #10b981;
-                    border: 1.5px solid #bbf7d0; border-radius: 10px;
-                    font-weight: 700; font-size: 0.85rem; cursor: pointer;
-                    transition: all 0.2s; white-space: nowrap;
-                }
-                .similar-see-all:hover { background: #f0fdf4; border-color: #10b981; }
-
-                /* Scroll track — hides scrollbar but allows horizontal drag */
-                .similar-scroll-track {
-                    overflow-x: auto;
-                    padding-bottom: 16px;
-                    -webkit-overflow-scrolling: touch;
-                    scrollbar-width: thin;
-                    scrollbar-color: #e2e8f0 transparent;
-                }
-                .similar-scroll-track::-webkit-scrollbar { height: 5px; }
-                .similar-scroll-track::-webkit-scrollbar-thumb { background: #e2e8f0; border-radius: 4px; }
-
-                .similar-cards-row {
-                    display: flex;
-                    gap: 20px;
-                    width: max-content;
-                }
-                .similar-card-wrap {
-                    width: 260px;
-                    flex-shrink: 0;
-                }
-
-                .similar-loading {
-                    display: flex;
-                    align-items: center;
-                    gap: 12px;
-                    padding: 32px 0;
-                    color: #64748b;
-                    font-weight: 600;
-                    font-size: 0.9rem;
-                }
-                .similar-spinner {
-                    width: 28px; height: 28px;
-                    border: 3px solid #e2e8f0;
-                    border-top-color: #10b981;
-                    border-radius: 50%;
-                    animation: sim-spin 0.8s linear infinite;
-                    flex-shrink: 0;
-                }
-                @keyframes sim-spin { to { transform: rotate(360deg); } }
-
-                @media (max-width: 640px) {
-                    .similar-card-wrap { width: 220px; }
-                    .similar-title { font-size: 1.2rem; }
-                }
-            `}</style>
         </div>
     );
 };
