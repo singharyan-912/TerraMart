@@ -64,6 +64,14 @@ node_modules/
 
 # dotenv environment variables file
 .env
+.env.*
+!.env.example
+
+# Database backups and service account keys (never track sensitive dumps or credentials)
+backups/
+*service-account*.json
+*firebase-adminsdk*.json
+full_db_dump.json
 
 # dataconnect generated files
 .dataconnect

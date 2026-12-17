@@ -8,12 +8,12 @@ import '../assets/css/marketplace.css';
 
 // ── Trending suggestions shown when the search bar is focused but empty ───────
 const TRENDING_TERMS = [
-    { label: '☀️ Solar Charger',  query: 'Solar Charger' },
+    { label: '☀️ Solar Charger', query: 'Solar Charger' },
     { label: '🎋 Bamboo Products', query: 'Bamboo' },
-    { label: '⚡ EV Accessories',  query: 'EV' },
-    { label: '💧 Water Purifier',  query: 'Purifier' },
-    { label: '🌬️ Wind Energy',     query: 'Wind' },
-    { label: '♻️ Recycled Tech',   query: 'Recycled' },
+    { label: '⚡ EV Accessories', query: 'EV' },
+    { label: '💧 Water Purifier', query: 'Purifier' },
+    { label: '🌬️ Wind Energy', query: 'Wind' },
+    { label: '♻️ Recycled Tech', query: 'Recycled' },
 ];
 
 // ── Skeleton card matching ProductCard dimensions for loading/debounce ─────────
@@ -34,63 +34,70 @@ const SkeletonCard = () => (
 );
 
 const CustomerDashboard = () => {
-    const [products, setProducts]                 = useState([]);
-    const [loading, setLoading]                   = useState(true);
-    const [error, setError]                       = useState(null);
+    const [products, setProducts] = useState([]);
+    const [loading, setLoading] = useState(true);
+    const [error, setError] = useState(null);
 
     // searchInput  → what the user has typed right now (instant)
     // searchQuery  → committed query used for filtering (after debounce)
-    const [searchInput, setSearchInput]           = useState('');
-    const [searchQuery, setSearchQuery]           = useState('');
-    const [isSearching, setIsSearching]           = useState(false); // skeleton debounce window
-    const [showSuggestions, setShowSuggestions]   = useState(false);
+    const [searchInput, setSearchInput] = useState('');
+    const [searchQuery, setSearchQuery] = useState('');
+    const [isSearching, setIsSearching] = useState(false); // skeleton debounce window
+    const [showSuggestions, setShowSuggestions] = useState(false);
 
     const [selectedCategory, setSelectedCategory] = useState('All');
-    const [minEcoScore, setMinEcoScore]           = useState(0);
-    const [maxPrice, setMaxPrice]                 = useState(20000);
-    const [sortBy, setSortBy]                     = useState('newest');
+    const [minEcoScore, setMinEcoScore] = useState(0);
+    const [maxPrice, setMaxPrice] = useState(20000);
+    const [sortBy, setSortBy] = useState('newest');
 
     // Mobile/Tablet Filter Drawer State
     const [isMobileFiltersOpen, setIsMobileFiltersOpen] = useState(false);
 
-    const location     = useLocation();
-    const debounceRef  = useRef(null);
+    const location = useLocation();
+    const debounceRef = useRef(null);
     const searchBoxRef = useRef(null);
 
-    // ── Pre-fill search from URL query parameter ─────────────────────────────
+    // ── Pre-fill search & category from URL query parameters ────────────────
     useEffect(() => {
         const params = new URLSearchParams(location.search);
         const urlQuery = params.get('q');
+        const urlCategory = params.get('category') || params.get('cat');
+
         if (urlQuery) {
             setSearchInput(urlQuery);
             setSearchQuery(urlQuery);
             setShowSuggestions(false);
         }
+        if (urlCategory) {
+            setSelectedCategory(urlCategory);
+        }
     }, [location.search]);
 
-    // ── Fetch products once on mount ─────────────────────────────────────────
+    // ── Fetch approved public products once on mount ─────────────────────────
     useEffect(() => {
         const fetchData = async () => {
             try {
                 setLoading(true);
                 setError(null);
 
-                const productsRef  = ref(database, 'products');
+                const productsRef = ref(database, 'public_products');
                 const productsSnap = await get(productsRef);
 
                 if (productsSnap.exists()) {
                     const data = productsSnap.val();
-                    const productList = Object.keys(data).map(key => {
-                        const p = data[key];
-                        return {
-                            id: key,
-                            ...p,
-                            displayName:      p.productName || p.name || 'Eco Product',
-                            displayPrice:     p.price       || '0.00',
-                            displayCategory:  p.category    || 'Environmental',
-                            displayEcoRating: p.ecoRating   || '8',
-                        };
-                    });
+                    const productList = Object.keys(data)
+                        .map(key => {
+                            const p = data[key];
+                            return {
+                                id: key,
+                                ...p,
+                                displayName: p.productName || p.name || 'Eco Product',
+                                displayPrice: p.price || '0.00',
+                                displayCategory: p.category || 'Environmental',
+                                displayEcoRating: p.ecoRating || '8',
+                            };
+                        })
+                        .filter(p => p.status === 'approved');
                     setProducts(productList);
                 } else {
                     setProducts([]);
@@ -186,20 +193,20 @@ const CustomerDashboard = () => {
 
         let result = products.filter(p => {
             const matchesCategory = selectedCategory === 'All' || p.displayCategory === selectedCategory;
-            
+
             // If no search query, match all that fit other filters
             if (!q) {
-                return matchesCategory && 
-                       (parseFloat(p.displayEcoRating) || 0) >= minEcoScore && 
-                       (parseFloat(p.displayPrice) || 0) <= maxPrice;
+                return matchesCategory &&
+                    (parseFloat(p.displayEcoRating) || 0) >= minEcoScore &&
+                    (parseFloat(p.displayPrice) || 0) <= maxPrice;
             }
 
             // Tokenized match: every token in search query must appear somewhere in name, category, or description
             const searchSource = `${p.displayName} ${p.displayCategory} ${p.description || ''}`.toLowerCase();
             const matchesSearch = tokens.every(token => searchSource.includes(token));
 
-            const eco   = parseFloat(p.displayEcoRating) || 0;
-            const price = parseFloat(p.displayPrice)     || 0;
+            const eco = parseFloat(p.displayEcoRating) || 0;
+            const price = parseFloat(p.displayPrice) || 0;
 
             return matchesCategory && matchesSearch && eco >= minEcoScore && price <= maxPrice;
         });
@@ -253,9 +260,9 @@ const CustomerDashboard = () => {
                 <div className="tm-rating-list">
                     {[
                         { score: 9, label: '9.0+ Excellent', badgeClass: 'excellent', text: '9.0+' },
-                        { score: 8, label: '8.0+ Great',     badgeClass: 'great',     text: '8.0+' },
-                        { score: 7, label: '7.0+ Good',      badgeClass: 'good',      text: '7.0+' },
-                        { score: 0, label: 'Any Rating',     badgeClass: 'any',       text: 'All' },
+                        { score: 8, label: '8.0+ Great', badgeClass: 'great', text: '8.0+' },
+                        { score: 7, label: '7.0+ Good', badgeClass: 'good', text: '7.0+' },
+                        { score: 0, label: 'Any Rating', badgeClass: 'any', text: 'All' },
                     ].map(opt => (
                         <label
                             key={opt.score}
@@ -314,10 +321,10 @@ const CustomerDashboard = () => {
                 </div>
                 <div className="tm-sort-list">
                     {[
-                        { id: 'newest',     label: 'Newest Arrivals',       icon: 'fas fa-sparkles' },
-                        { id: 'price-asc',  label: 'Price: Low to High',    icon: 'fas fa-arrow-trend-up' },
-                        { id: 'price-desc', label: 'Price: High to Low',    icon: 'fas fa-arrow-trend-down' },
-                        { id: 'eco-desc',   label: 'Highest Eco Rating',    icon: 'fas fa-seedling' },
+                        { id: 'newest', label: 'Newest Arrivals', icon: 'fas fa-sparkles' },
+                        { id: 'price-asc', label: 'Price: Low to High', icon: 'fas fa-arrow-trend-up' },
+                        { id: 'price-desc', label: 'Price: High to Low', icon: 'fas fa-arrow-trend-down' },
+                        { id: 'eco-desc', label: 'Highest Eco Rating', icon: 'fas fa-seedling' },
                     ].map(sortOpt => (
                         <button
                             key={sortOpt.id}

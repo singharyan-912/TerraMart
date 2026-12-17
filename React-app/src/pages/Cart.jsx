@@ -1,132 +1,498 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { database, functions, httpsCallable, ref, query, orderByChild, equalTo, onValue } from '../firebase/config';
+import { useAuth } from '../context/AuthContext';
 import { useCart } from '../context/CartContext';
+import { isCallableEndpointUnavailable, formatCallableFailureMessage } from '../utils/callableAvailability';
+import {
+    LOCAL_FALLBACK_IMAGE,
+    formatShopCurrency,
+    validateCartBeforeCheckout,
+} from '../utils/shopHelpers';
 import Navbar from '../component/Navbar';
-import '../index.css';
+import Footer from '../component/Footer';
+import '../assets/css/cart-wishlist.css';
 
-// ─── Helpers ───────────────────────────────────────────────────────────────────
 const resolveImage = (item) =>
-    item.productImage || item.imageUrl || item.imageURL || item.image ||
-    'https://images.unsplash.com/photo-1542601906990-b4d3fb778b09?auto=format&fit=crop&q=80&w=400';
+    item.productImage || item.imageUrl || item.imageURL || item.image || LOCAL_FALLBACK_IMAGE;
 
-const formatCurrency = (num) =>
-    Number(num || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const makeIdempotencyKey = () => {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+        return `chk_${crypto.randomUUID()}`;
+    }
+    return `chk_${Date.now()}_${Math.random().toString(36).slice(2, 12)}`;
+};
 
-// ─── Cart Item Row ──────────────────────────────────────────────────────────────
-const CartItem = ({ item, onRemove, onUpdateQty }) => {
+const CartItem = ({ item, onRemove, onUpdateQty, busy }) => {
     const navigate = useNavigate();
-    const unitPrice = parseFloat(item.displayPrice || item.price || 0);
-    const lineTotal = unitPrice * (item.quantity || 1);
+    const unitPrice = parseFloat(item.displayPrice ?? item.price ?? 0);
+    const qty = item.quantity || 1;
+    const lineTotal = unitPrice * qty;
+    const title = item.displayName || item.productName || item.name || 'Eco Product';
+    const hasStock = item.stock !== undefined && item.stock !== null && item.stock !== '';
+    const stockNum = hasStock ? Number(item.stock) : null;
+    const maxAllowed = Number.isFinite(stockNum) ? Math.min(99, Math.max(0, stockNum)) : 99;
+    const isUnavailable = item.isAvailable === false;
+    const isSoldOut = isUnavailable || (Number.isFinite(stockNum) && stockNum <= 0);
+    const cannotIncrement = busy || isSoldOut || qty >= maxAllowed;
+
+    const openProduct = () => navigate(`/product/${item.id}`);
+    const handleKeyNav = (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            openProduct();
+        }
+    };
+
+    let stockLabel = 'Stock verified at checkout';
+    let stockClass = 'tm-cart-stock-pill--verified';
+    if (isUnavailable) {
+        stockLabel = 'Unavailable — Remove item';
+        stockClass = 'tm-cart-stock-pill--out';
+    } else if (Number.isFinite(stockNum)) {
+        if (stockNum <= 0) {
+            stockLabel = 'Out of Stock';
+            stockClass = 'tm-cart-stock-pill--out';
+        } else if (qty > stockNum) {
+            stockLabel = `Only ${stockNum} available (reduce qty)`;
+            stockClass = 'tm-cart-stock-pill--out';
+        } else if (stockNum <= 5) {
+            stockLabel = `Only ${stockNum} left`;
+            stockClass = 'tm-cart-stock-pill--low';
+        } else {
+            stockLabel = `${stockNum} in stock`;
+            stockClass = 'tm-cart-stock-pill--in';
+        }
+    }
 
     return (
-        <div className="cart-item">
-            {/* Thumbnail */}
-            <div className="cart-item__thumb" onClick={() => navigate(`/product/${item.id}`)}>
+        <div className="tm-cart-item">
+            <div
+                className="tm-cart-thumb"
+                onClick={openProduct}
+                onKeyDown={handleKeyNav}
+                role="button"
+                tabIndex={0}
+                aria-label={`View ${title}`}
+            >
                 <img
                     src={resolveImage(item)}
-                    alt={item.displayName || item.productName}
+                    alt={title}
                     onError={(e) => {
-                        e.target.onerror = null;
-                        e.target.src = 'https://images.unsplash.com/photo-1542601906990-b4d3fb778b09?auto=format&fit=crop&q=80&w=400';
+                        e.currentTarget.onerror = null;
+                        e.currentTarget.src = LOCAL_FALLBACK_IMAGE;
                     }}
                 />
             </div>
 
-            {/* Info */}
-            <div className="cart-item__info">
-                <span className="cart-item__cat">
-                    {item.displayCategory || item.category || 'Eco Product'}
-                </span>
-                <h3
-                    className="cart-item__name"
-                    onClick={() => navigate(`/product/${item.id}`)}
-                >
-                    {item.displayName || item.productName || item.name}
-                </h3>
-                {item.displayEcoRating && (
-                    <span className="cart-item__eco">
-                        <i className="fas fa-leaf"></i> Eco Score: {item.displayEcoRating}/10
+            <div className="tm-cart-info">
+                <div className="tm-cart-meta-top">
+                    <span className="tm-cart-cat">
+                        {item.displayCategory || item.category || 'Eco Product'}
                     </span>
-                )}
+                    {item.vendorName && (
+                        <span className="tm-cart-vendor">by {item.vendorName}</span>
+                    )}
+                </div>
+
+                <h3
+                    className="tm-cart-name"
+                    onClick={openProduct}
+                    onKeyDown={handleKeyNav}
+                    role="button"
+                    tabIndex={0}
+                    title={title}
+                >
+                    {title}
+                </h3>
+
+                <div className="tm-cart-badges">
+                    {item.displayEcoRating && (
+                        <span className="tm-cart-eco-pill">
+                            <i className="fas fa-leaf" aria-hidden="true"></i>
+                            <span>Eco Score {item.displayEcoRating}/10</span>
+                        </span>
+                    )}
+                    <span className={`tm-cart-stock-pill ${stockClass}`}>
+                        <i
+                            className={`fas ${
+                                isSoldOut || (Number.isFinite(stockNum) && qty > stockNum)
+                                    ? 'fa-circle-exclamation'
+                                    : 'fa-check-circle'
+                            }`}
+                            aria-hidden="true"
+                        ></i>
+                        <span>{stockLabel}</span>
+                    </span>
+                </div>
             </div>
 
-            {/* Quantity Stepper */}
-            <div className="cart-item__stepper">
+            <div className="tm-cart-stepper" role="group" aria-label={`Quantity for ${title}`}>
                 <button
-                    className="stepper-btn"
+                    type="button"
+                    className="tm-stepper-btn"
+                    disabled={busy}
                     onClick={() => onUpdateQty(item.id, -1)}
-                    aria-label="Decrease quantity"
+                    aria-label={`Decrease quantity for ${title}`}
+                    title={qty <= 1 ? 'Remove item' : 'Decrease quantity'}
                 >
-                    <i className="fas fa-minus"></i>
+                    <i className="fas fa-minus" aria-hidden="true"></i>
                 </button>
-                <span className="stepper-value">{item.quantity || 1}</span>
+                <span className="tm-stepper-value" aria-live="polite">
+                    {qty}
+                </span>
                 <button
-                    className="stepper-btn"
+                    type="button"
+                    className="tm-stepper-btn"
+                    disabled={cannotIncrement}
                     onClick={() => onUpdateQty(item.id, 1)}
-                    aria-label="Increase quantity"
+                    aria-label={`Increase quantity for ${title}`}
+                    title={cannotIncrement ? 'Maximum available stock reached' : 'Increase quantity'}
                 >
-                    <i className="fas fa-plus"></i>
+                    <i className="fas fa-plus" aria-hidden="true"></i>
                 </button>
             </div>
 
-            {/* Price */}
-            <div className="cart-item__price">
-                <span className="cart-item__line-total">${formatCurrency(lineTotal)}</span>
-                {item.quantity > 1 && (
-                    <span className="cart-item__unit-price">${formatCurrency(unitPrice)} each</span>
+            <div className="tm-cart-price">
+                <span className="tm-cart-line-total">${formatShopCurrency(lineTotal)}</span>
+                {qty > 1 && (
+                    <span className="tm-cart-unit-price">${formatShopCurrency(unitPrice)} each</span>
                 )}
             </div>
 
-            {/* Remove */}
             <button
-                className="cart-item__remove"
+                type="button"
+                className="tm-cart-remove-btn"
+                disabled={busy}
                 onClick={() => onRemove(item.id)}
                 title="Remove item"
+                aria-label={`Remove ${title} from cart`}
             >
-                <i className="fas fa-trash-alt"></i>
+                <i className={`fas ${busy ? 'fa-spinner fa-spin' : 'fa-trash-alt'}`} aria-hidden="true"></i>
             </button>
         </div>
     );
 };
 
-// ─── Page ───────────────────────────────────────────────────────────────────────
 const Cart = () => {
     const navigate = useNavigate();
-    const { cart, removeFromCart, updateQuantity, clearCart, getCartTotal } = useCart();
+    const { currentUser, userProfile } = useAuth();
+    const {
+        cart,
+        cartLoading,
+        removeFromCart,
+        updateQuantity,
+        clearCart,
+        refreshCartCatalog,
+        getCartTotal,
+    } = useCart();
+
+    const [customerName, setCustomerName] = useState('');
+    const [customerPhone, setCustomerPhone] = useState('');
+    const [shippingAddress, setShippingAddress] = useState('');
     const [toast, setToast] = useState('');
+    const [checkoutError, setCheckoutError] = useState('');
     const [checkingOut, setCheckingOut] = useState(false);
+    const [confirmClear, setConfirmClear] = useState(false);
+    const [clearingCart, setClearingCart] = useState(false);
+    const [busyItemIds, setBusyItemIds] = useState({});
+    const [pendingPaymentGroup, setPendingPaymentGroup] = useState(null);
+    const [recoverablePendingGroups, setRecoverablePendingGroups] = useState([]);
+    const [verifyingPayment, setVerifyingPayment] = useState(false);
+    const [redirectingNotice, setRedirectingNotice] = useState('');
+
+    const toastTimerRef = useRef(null);
+    const clearTimerRef = useRef(null);
+    const redirectTimerRef = useRef(null);
+
+    useEffect(() => {
+        refreshCartCatalog();
+    }, [refreshCartCatalog]);
+
+    useEffect(() => {
+        return () => {
+            if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+            if (clearTimerRef.current) clearTimeout(clearTimerRef.current);
+            if (redirectTimerRef.current) clearTimeout(redirectTimerRef.current);
+        };
+    }, []);
+
+    // Pre-fill shipping details from customer's authenticated RTDB profile
+    useEffect(() => {
+        if (userProfile) {
+            setCustomerName((prev) => prev || userProfile.name || currentUser?.displayName || '');
+            setCustomerPhone((prev) => prev || userProfile.phone || '');
+            setShippingAddress((prev) => prev || userProfile.address || '');
+        }
+    }, [userProfile, currentUser]);
+
+    // Subscribe to recoverable pending payment order groups for the authenticated customer
+    useEffect(() => {
+        if (!currentUser?.uid) {
+            setRecoverablePendingGroups([]);
+            return;
+        }
+        const groupsQuery = query(
+            ref(database, 'order_groups'),
+            orderByChild('customerId'),
+            equalTo(currentUser.uid)
+        );
+        const unsubscribe = onValue(
+            groupsQuery,
+            (snapshot) => {
+                if (!snapshot.exists()) {
+                    setRecoverablePendingGroups([]);
+                    return;
+                }
+                const list = Object.entries(snapshot.val() || {})
+                    .map(([id, g]) => ({ groupId: id, ...g }))
+                    .filter((g) => g && g.paymentStatus === 'pending')
+                    .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+                setRecoverablePendingGroups(list);
+            },
+            () => setRecoverablePendingGroups([])
+        );
+        return () => unsubscribe();
+    }, [currentUser?.uid]);
+
+    // Stable idempotency key per distinct non-empty cart composition (keep same key across retries/timeouts)
+    const cartSignature = useMemo(
+        () => cart.map((i) => `${i.id}:${i.quantity || 1}`).sort().join('|'),
+        [cart]
+    );
+    const [idempotencyKey, setIdempotencyKey] = useState(makeIdempotencyKey);
+    const prevSignatureRef = useRef(cartSignature);
+
+    useEffect(() => {
+        // Rotate key only when shopper actively changes a non-empty cart; preserve key if cart just cleared by checkout
+        if (cartSignature && cartSignature !== prevSignatureRef.current) {
+            setIdempotencyKey(makeIdempotencyKey());
+        }
+        prevSignatureRef.current = cartSignature;
+    }, [cartSignature]);
 
     const showToast = (msg) => {
         setToast(msg);
-        setTimeout(() => setToast(''), 2200);
+        if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = setTimeout(() => setToast(''), 2800);
     };
 
-    const handleRemove = (id) => {
-        removeFromCart(id);
-        showToast('🗑️ Item removed from cart');
+    const scheduleOrdersRedirect = (noticeText) => {
+        setRedirectingNotice(noticeText);
+        setPendingPaymentGroup(null);
+        if (redirectTimerRef.current) clearTimeout(redirectTimerRef.current);
+        redirectTimerRef.current = setTimeout(() => {
+            navigate('/customer/orders', { replace: true });
+        }, 1000);
     };
 
-    const [confirmClear, setConfirmClear] = useState(false);
-
-    const handleClearCart = () => {
-        if (confirmClear) {
-            clearCart();
-            showToast('🗑️ Cart cleared');
-            setConfirmClear(false);
-        } else {
-            setConfirmClear(true);
-            setTimeout(() => setConfirmClear(false), 3500);
+    const handleUpdateQty = async (productId, delta) => {
+        if (!productId || busyItemIds[productId] || checkingOut || clearingCart) return;
+        setBusyItemIds((prev) => ({ ...prev, [productId]: true }));
+        setCheckoutError('');
+        try {
+            await updateQuantity(productId, delta);
+        } catch (err) {
+            console.error('Cart quantity update failed:', err);
+            showToast(err?.message || 'Unable to update quantity.');
+        } finally {
+            setBusyItemIds((prev) => {
+                const next = { ...prev };
+                delete next[productId];
+                return next;
+            });
         }
     };
 
-    const handleCheckout = () => {
+    const handleRemove = async (id) => {
+        if (!id || busyItemIds[id] || checkingOut || clearingCart) return;
+        setBusyItemIds((prev) => ({ ...prev, [id]: true }));
+        setCheckoutError('');
+        try {
+            await removeFromCart(id);
+            showToast('Item removed from cart');
+        } catch (err) {
+            console.error('Cart item removal failed:', err);
+            showToast(err?.message || 'Could not remove item from cart. Please try again.');
+        } finally {
+            setBusyItemIds((prev) => {
+                const next = { ...prev };
+                delete next[id];
+                return next;
+            });
+        }
+    };
+
+    const handleClearCart = async () => {
+        if (clearingCart || checkingOut) return;
+        if (!confirmClear) {
+            setConfirmClear(true);
+            if (clearTimerRef.current) clearTimeout(clearTimerRef.current);
+            clearTimerRef.current = setTimeout(() => setConfirmClear(false), 3500);
+            return;
+        }
+
+        if (clearTimerRef.current) clearTimeout(clearTimerRef.current);
+        setClearingCart(true);
+        try {
+            await clearCart();
+            setConfirmClear(false);
+            showToast('Shopping cart cleared');
+        } catch (err) {
+            console.error('Clear cart failed:', err);
+            showToast(err?.message || 'Unable to clear cart. Please try again.');
+        } finally {
+            setClearingCart(false);
+        }
+    };
+
+    const handleCheckout = async (e) => {
+        e.preventDefault();
+        if (checkingOut || clearingCart) return;
+        setCheckoutError('');
+
+        if (!currentUser) {
+            navigate('/login');
+            return;
+        }
+        if (!customerName.trim()) {
+            setCheckoutError('Please enter recipient full name.');
+            return;
+        }
+        if (!shippingAddress.trim() || shippingAddress.trim().length < 5) {
+            setCheckoutError('Please enter a valid shipping address (at least 5 characters).');
+            return;
+        }
+
+        // Refresh latest live stock & prices from public_products before placing order
+        const latestMap = await refreshCartCatalog();
+        if (latestMap) {
+            const refreshedCheck = validateCartBeforeCheckout(
+                cart.map((item) => {
+                    const liveProd = latestMap[item.id];
+                    if (!liveProd || (liveProd.status && liveProd.status !== 'approved')) {
+                        return { ...item, isAvailable: false, isOutOfStock: true };
+                    }
+                    const liveStock = liveProd.stock !== undefined && liveProd.stock !== null ? Number(liveProd.stock) : null;
+                    return {
+                        ...item,
+                        isAvailable: true,
+                        stock: liveStock,
+                        isOutOfStock: liveStock !== null && liveStock <= 0,
+                    };
+                })
+            );
+            if (!refreshedCheck.valid) {
+                setCheckoutError(refreshedCheck.message);
+                return;
+            }
+        } else {
+            const localCheck = validateCartBeforeCheckout(cart);
+            if (!localCheck.valid) {
+                setCheckoutError(localCheck.message);
+                return;
+            }
+        }
+
         setCheckingOut(true);
-        showToast('✅ Order placed! Thank you for going green 🌿');
-        setTimeout(() => {
-            clearCart();
+        const subtotalSnap = getCartTotal();
+        const totalItemsSnap = cart.reduce((s, i) => s + (i.quantity || 1), 0);
+
+        try {
+            const processCheckout = httpsCallable(functions, 'processCheckout');
+            const payload = {
+                idempotencyKey,
+                customerName: customerName.trim(),
+                customerPhone: customerPhone.trim(),
+                shippingAddress: shippingAddress.trim(),
+                // Send ONLY product IDs and quantities — backend strictly computes prices, stock & totals
+                items: cart.map((item) => ({
+                    productId: item.id,
+                    quantity: Math.max(1, parseInt(item.quantity, 10) || 1),
+                })),
+            };
+
+            const response = await processCheckout(payload);
+            const resData = response?.data || {};
+            if (!resData.ok) {
+                throw new Error('Checkout did not complete cleanly.');
+            }
+
+            if (resData.paymentStatus === 'paid') {
+                showToast('Order already confirmed and paid!');
+                scheduleOrdersRedirect('Your order is paid and confirmed. Redirecting to My Orders…');
+                return;
+            }
+
+            // Order created with paymentStatus: 'pending' — hold order context so empty cart is NOT shown behind modal
+            setPendingPaymentGroup({
+                groupId: resData.groupId,
+                orderIds: resData.orderIds || [],
+                total: resData.total,
+                subtotal: subtotalSnap,
+                itemCount: totalItemsSnap,
+            });
+            showToast(
+                resData.alreadyProcessed
+                    ? 'Recovered your pending checkout! Complete payment verification below.'
+                    : 'Inventory reserved! Complete payment verification below.'
+            );
+        } catch (err) {
+            console.error('Checkout error:', err);
+            const unavailable = await isCallableEndpointUnavailable(err, functions, 'processCheckout');
+            if (unavailable) {
+                setCheckoutError(
+                    formatCallableFailureMessage(
+                        err,
+                        true,
+                        'process verified server-side checkout',
+                        'processCheckout'
+                    )
+                );
+            } else {
+                setCheckoutError(err?.message || 'Unable to process checkout right now.');
+            }
+        } finally {
             setCheckingOut(false);
-            navigate('/customer');
-        }, 2400);
+        }
+    };
+
+    const handleSimulatedPayment = async (simulateOutcome) => {
+        if (!pendingPaymentGroup?.groupId || verifyingPayment) return;
+        setVerifyingPayment(true);
+        setCheckoutError('');
+        try {
+            const verifyPayment = httpsCallable(functions, 'verifyCheckoutPayment');
+            const res = await verifyPayment({
+                groupId: pendingPaymentGroup.groupId,
+                simulateOutcome,
+            });
+            const pStatus = res?.data?.paymentStatus;
+            if (pStatus === 'paid') {
+                showToast('Test payment verified! Orders confirmed.');
+                scheduleOrdersRedirect('Payment verified! Redirecting you to My Orders…');
+            } else {
+                showToast('Payment failed — inventory reservations released.');
+                scheduleOrdersRedirect('Payment cancelled & reserved stock released. Redirecting to My Orders…');
+            }
+        } catch (err) {
+            console.error('Payment verification error:', err);
+            const unavailable = await isCallableEndpointUnavailable(err, functions, 'verifyCheckoutPayment');
+            setCheckoutError(
+                unavailable
+                    ? formatCallableFailureMessage(err, true, 'verify payment', 'verifyCheckoutPayment')
+                    : err?.message || 'Payment verification failed.'
+            );
+        } finally {
+            setVerifyingPayment(false);
+        }
+    };
+
+    const handlePayLater = () => {
+        if (verifyingPayment) return;
+        setPendingPaymentGroup(null);
+        setRedirectingNotice('Your order remains pending in My Orders. Redirecting…');
+        navigate('/customer/orders', { replace: true });
     };
 
     const subtotal = getCartTotal();
@@ -134,426 +500,421 @@ const Cart = () => {
     const carbonOffset = subtotal > 0 ? 1.50 : 0;
     const total = subtotal + shipping + carbonOffset;
     const totalItems = cart.reduce((s, i) => s + (i.quantity || 1), 0);
+    const activeRecoverableOrder = !pendingPaymentGroup && recoverablePendingGroups.length > 0
+        ? recoverablePendingGroups[0]
+        : null;
 
     return (
-        <div className="cart-page">
+        <div className="tm-cart-page">
             <Navbar />
 
-            {/* Toast */}
-            {toast && <div className="page-toast">{toast}</div>}
-
-            <main className="container cart-main">
-                {/* Page Header */}
-                <div className="page-hero fade-in">
-                    <div className="page-hero__icon" style={{ background: 'linear-gradient(135deg, #bbf7d0, #6ee7b7)' }}>
-                        <i className="fas fa-shopping-cart" style={{ color: '#065f46' }}></i>
-                    </div>
-                    <div>
-                        <h1 className="page-hero__title">Shopping Cart</h1>
-                        <p className="page-hero__sub">
-                            {cart.length > 0
-                                ? `${totalItems} item${totalItems !== 1 ? 's' : ''} · $${formatCurrency(subtotal)}`
-                                : 'Your cart is empty'}
-                        </p>
-                    </div>
-                    {cart.length > 0 && (
-                        <button
-                            className={`page-hero__clear ${confirmClear ? 'page-hero__clear--confirm' : ''}`}
-                            onClick={handleClearCart}
-                        >
-                            <i className="fas fa-trash"></i>
-                            {confirmClear ? 'Tap again to confirm' : 'Clear Cart'}
-                        </button>
-                    )}
+            {toast && (
+                <div className="tm-cw-toast" role="status" aria-live="polite">
+                    {toast}
                 </div>
+            )}
 
-                {/* Empty State */}
-                {cart.length === 0 ? (
-                    <div className="page-empty fade-in">
-                        <div className="page-empty__icon">🛒</div>
-                        <h2>Your cart is empty</h2>
-                        <p>Add eco-friendly products to your cart and make a positive environmental impact.</p>
-                        <button className="page-empty__btn" onClick={() => navigate('/customer')}>
-                            <i className="fas fa-leaf"></i> Shop Marketplace
-                        </button>
-                    </div>
-                ) : (
-                    <div className="cart-layout fade-in">
-                        {/* Items List */}
-                        <div className="cart-items-panel">
-                            <div className="cart-items-header">
-                                <span></span>
-                                <span>Product</span>
-                                <span className="cart-items-header__qty">Qty</span>
-                                <span className="cart-items-header__price">Total</span>
-                                <span></span>
-                            </div>
-
-                            <div className="cart-items-list">
-                                {cart.map(item => (
-                                    <CartItem
-                                        key={item.id}
-                                        item={item}
-                                        onRemove={handleRemove}
-                                        onUpdateQty={updateQuantity}
-                                    />
-                                ))}
-                            </div>
-
-                            {/* Continue Shopping */}
-                            <button className="continue-btn" onClick={() => navigate('/customer')}>
-                                <i className="fas fa-arrow-left"></i> Continue Shopping
+            <main className="tm-cw-main">
+                <nav aria-label="Breadcrumb">
+                    <ol className="tm-cw-breadcrumbs">
+                        <li>
+                            <button type="button" className="tm-cw-crumb-link" onClick={() => navigate('/')}>
+                                Home
                             </button>
+                        </li>
+                        <li>
+                            <button type="button" className="tm-cw-crumb-link" onClick={() => navigate('/customer')}>
+                                Marketplace
+                            </button>
+                        </li>
+                        <li>
+                            <span className="tm-cw-crumb-current">Shopping Cart</span>
+                        </li>
+                    </ol>
+                </nav>
+
+                <header className="tm-cw-header">
+                    <div className="tm-cw-header-left">
+                        <div className="tm-cw-header-icon tm-cw-header-icon--cart" aria-hidden="true">
+                            <i className="fas fa-shopping-bag"></i>
                         </div>
-
-                        {/* Order Summary */}
-                        <div className="cart-summary-panel">
-                            <div className="cart-summary-card">
-                                <h2 className="cart-summary-title">Order Summary</h2>
-
-                                <div className="cart-summary-rows">
-                                    <div className="cart-summary-row">
-                                        <span>Subtotal ({totalItems} item{totalItems !== 1 ? 's' : ''})</span>
-                                        <span>${formatCurrency(subtotal)}</span>
-                                    </div>
-                                    <div className="cart-summary-row">
-                                        <span>Shipping</span>
-                                        <span className="cart-summary-free">
-                                            {shipping === 0 ? 'Free' : `$${formatCurrency(shipping)}`}
-                                        </span>
-                                    </div>
-                                    <div className="cart-summary-row cart-summary-row--eco">
-                                        <span>
-                                            <i className="fas fa-leaf"></i> Carbon Offset
-                                        </span>
-                                        <span>${formatCurrency(carbonOffset)}</span>
-                                    </div>
-                                    <div className="cart-summary-divider"></div>
-                                    <div className="cart-summary-row cart-summary-row--total">
-                                        <span>Total</span>
-                                        <span>${formatCurrency(total)}</span>
-                                    </div>
-                                </div>
-
-                                {/* Eco Badge */}
-                                <div className="cart-summary-eco-badge">
-                                    <i className="fas fa-seedling"></i>
-                                    <p>Your purchase includes a <strong>carbon offset</strong> contribution — making this order climate-neutral! 🌍</p>
-                                </div>
-
-                                <button
-                                    className="checkout-btn"
-                                    onClick={handleCheckout}
-                                    disabled={checkingOut}
-                                >
-                                    {checkingOut ? (
-                                        <>
-                                            <div className="checkout-spinner"></div>
-                                            Processing…
-                                        </>
-                                    ) : (
-                                        <>
-                                            <i className="fas fa-lock"></i>
-                                            Secure Checkout · ${formatCurrency(total)}
-                                        </>
-                                    )}
-                                </button>
-
-                                <div className="cart-summary-trust">
-                                    <span><i className="fas fa-shield-alt"></i> Secure</span>
-                                    <span><i className="fas fa-undo"></i> 30-day Returns</span>
-                                    <span><i className="fas fa-leaf"></i> Eco-Certified</span>
-                                </div>
+                        <div>
+                            <div className="tm-cw-title-row">
+                                <h1 className="tm-cw-title">Shopping Cart</h1>
+                                {!cartLoading && !pendingPaymentGroup && !redirectingNotice && (
+                                    <span className="tm-cw-count-pill">
+                                        {totalItems} {totalItems === 1 ? 'item' : 'items'}
+                                    </span>
+                                )}
                             </div>
+                            <p className="tm-cw-subtitle">
+                                {cartLoading
+                                    ? 'Syncing your personal shopping cart…'
+                                    : pendingPaymentGroup
+                                        ? `Order Group ${pendingPaymentGroup.groupId} reserved — awaiting payment verification`
+                                        : cart.length > 0
+                                            ? `Estimated subtotal $${formatShopCurrency(subtotal)} · Ready for verified checkout`
+                                            : 'Review items and proceed to verified eco-checkout.'}
+                            </p>
+                        </div>
+                    </div>
 
-                            {/* Wishlist Promo */}
-                            <button className="wishlist-link-btn" onClick={() => navigate('/wishlist')}>
-                                <i className="fas fa-heart"></i>
-                                View Wishlist
+                    <div className="tm-cw-header-actions">
+                        <button
+                            type="button"
+                            className="tm-cw-btn-outline"
+                            onClick={() => navigate('/customer')}
+                        >
+                            <i className="fas fa-arrow-left" aria-hidden="true"></i>
+                            <span>Continue Shopping</span>
+                        </button>
+                        {cart.length > 0 && !pendingPaymentGroup && !redirectingNotice && (
+                            <button
+                                type="button"
+                                disabled={clearingCart || checkingOut}
+                                className={`tm-cw-btn-clear ${confirmClear ? 'tm-cw-btn-clear--confirm' : ''}`}
+                                onClick={handleClearCart}
+                            >
+                                <i className={`fas ${clearingCart ? 'fa-spinner fa-spin' : 'fa-trash-alt'}`} aria-hidden="true"></i>
+                                <span>{clearingCart ? 'Clearing…' : confirmClear ? 'Tap again to confirm' : 'Clear Cart'}</span>
+                            </button>
+                        )}
+                    </div>
+                </header>
+
+                {activeRecoverableOrder && !redirectingNotice && (
+                    <div
+                        className="tm-eco-guarantee"
+                        role="region"
+                        aria-label="Pending order payment reminder"
+                        style={{
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            flexWrap: 'wrap',
+                            gap: 12,
+                            marginBottom: 22,
+                            background: '#FFFBEB',
+                            borderColor: '#FDE68A',
+                            color: '#92400E',
+                        }}
+                    >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                            <i className="fas fa-clock" style={{ color: '#D97706', marginTop: 0 }} aria-hidden="true"></i>
+                            <span>
+                                You have a pending order (<strong>${formatShopCurrency(activeRecoverableOrder.total)}</strong>) awaiting payment verification.
+                            </span>
+                        </div>
+                        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                            <button
+                                type="button"
+                                className="tm-cw-btn-primary"
+                                style={{ height: 36, padding: '0 14px', fontSize: '0.82rem' }}
+                                onClick={() => setPendingPaymentGroup({
+                                    groupId: activeRecoverableOrder.groupId,
+                                    orderIds: activeRecoverableOrder.orderIds || [],
+                                    total: activeRecoverableOrder.total,
+                                })}
+                            >
+                                Verify &amp; Pay Now
+                            </button>
+                            <button
+                                type="button"
+                                className="tm-cw-btn-outline"
+                                style={{ height: 36, padding: '0 14px', fontSize: '0.82rem' }}
+                                onClick={() => navigate('/customer/orders')}
+                            >
+                                View in My Orders
                             </button>
                         </div>
                     </div>
                 )}
+
+                {redirectingNotice ? (
+                    <div className="tm-cw-state-card" role="status" aria-live="polite">
+                        <div className="tm-cw-spinner" aria-hidden="true"></div>
+                        <h2>Updating Your Orders</h2>
+                        <p style={{ marginBottom: 0 }}>{redirectingNotice}</p>
+                    </div>
+                ) : pendingPaymentGroup ? (
+                    <div className="tm-cw-state-card">
+                        <div className="tm-cw-empty-illustration" aria-hidden="true">
+                            <i className="fas fa-shield-halved"></i>
+                        </div>
+                        <h2>Inventory Reserved — Awaiting Payment</h2>
+                        <p>
+                            {pendingPaymentGroup.orderIds.length} vendor order(s) created under group{' '}
+                            <code>{pendingPaymentGroup.groupId}</code> (Server Total:{' '}
+                            <strong>${formatShopCurrency(pendingPaymentGroup.total)}</strong>).
+                        </p>
+                        <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', justifyContent: 'center' }}>
+                            <button
+                                type="button"
+                                className="tm-cw-btn-primary"
+                                onClick={() => setPendingPaymentGroup({ ...pendingPaymentGroup })}
+                            >
+                                Complete Payment Verification
+                            </button>
+                            <button
+                                type="button"
+                                className="tm-cw-btn-outline"
+                                onClick={handlePayLater}
+                            >
+                                Go to My Orders
+                            </button>
+                        </div>
+                    </div>
+                ) : cartLoading ? (
+                    <div className="tm-cw-state-card" role="status" aria-live="polite">
+                        <div className="tm-cw-spinner" aria-hidden="true"></div>
+                        <p style={{ marginBottom: 0 }}>Syncing your personal cart…</p>
+                    </div>
+                ) : cart.length === 0 ? (
+                    <div className="tm-cw-state-card">
+                        <div className="tm-cw-empty-illustration" aria-hidden="true">
+                            <i className="fas fa-shopping-basket"></i>
+                        </div>
+                        <h2>Your shopping cart is empty</h2>
+                        <p>
+                            Discover certified clean energy systems, circular hardware, and low-footprint gear across the TerraMart marketplace.
+                        </p>
+                        <button
+                            type="button"
+                            className="tm-cw-btn-primary"
+                            onClick={() => navigate('/customer')}
+                        >
+                            <i className="fas fa-leaf" aria-hidden="true"></i>
+                            <span>Browse Marketplace</span>
+                        </button>
+                    </div>
+                ) : (
+                    <div className="tm-cart-layout">
+                        <section className="tm-cart-items-panel" aria-label="Cart items">
+                            <div className="tm-cart-table-head" aria-hidden="true">
+                                <span></span>
+                                <span>Product</span>
+                                <span className="tm-cart-head-qty">Quantity</span>
+                                <span className="tm-cart-head-total">Total</span>
+                                <span></span>
+                            </div>
+
+                            <div className="tm-cart-list">
+                                {cart.map((item) => (
+                                    <CartItem
+                                        key={item.id}
+                                        item={item}
+                                        busy={Boolean(busyItemIds[item.id]) || checkingOut || clearingCart}
+                                        onRemove={handleRemove}
+                                        onUpdateQty={handleUpdateQty}
+                                    />
+                                ))}
+                            </div>
+
+                            <div className="tm-cart-panel-footer">
+                                <button
+                                    type="button"
+                                    className="tm-cart-continue-btn"
+                                    onClick={() => navigate('/customer')}
+                                >
+                                    <i className="fas fa-arrow-left" aria-hidden="true"></i>
+                                    <span>Continue Shopping</span>
+                                </button>
+                                <span style={{ fontSize: '0.8rem', color: 'var(--tm-cw-text-secondary)', fontWeight: 600 }}>
+                                    Multi-vendor orders split automatically at checkout
+                                </span>
+                            </div>
+                        </section>
+
+                        <aside className="tm-cart-summary-col" aria-label="Order summary and shipping">
+                            <form className="tm-cart-summary-card" onSubmit={handleCheckout}>
+                                <h2 className="tm-summary-heading">
+                                    <span>Order Summary</span>
+                                    <span className="tm-cw-count-pill">{totalItems} {totalItems === 1 ? 'unit' : 'units'}</span>
+                                </h2>
+
+                                <div className="tm-summary-rows">
+                                    <div className="tm-summary-row">
+                                        <span>Subtotal ({totalItems} item{totalItems !== 1 ? 's' : ''})</span>
+                                        <span>${formatShopCurrency(subtotal)}</span>
+                                    </div>
+                                    <div className="tm-summary-row">
+                                        <span>Standard Eco Shipping</span>
+                                        <span>{shipping === 0 ? 'Free' : `$${formatShopCurrency(shipping)}`}</span>
+                                    </div>
+                                    <div className="tm-summary-row tm-summary-row--eco">
+                                        <span>
+                                            <i className="fas fa-leaf" style={{ marginRight: 6 }} aria-hidden="true"></i>
+                                            Carbon Offset Contribution
+                                        </span>
+                                        <span>${formatShopCurrency(carbonOffset)}</span>
+                                    </div>
+                                    <div className="tm-summary-divider"></div>
+                                    <div className="tm-summary-row tm-summary-row--total">
+                                        <span>Estimated Total</span>
+                                        <span>${formatShopCurrency(total)}</span>
+                                    </div>
+                                </div>
+
+                                <div className="tm-shipping-box">
+                                    <h3 className="tm-shipping-title">Shipping Details</h3>
+                                    <div className="tm-form-field">
+                                        <label htmlFor="chk-name">Recipient Name *</label>
+                                        <input
+                                            id="chk-name"
+                                            type="text"
+                                            required
+                                            className="tm-form-input"
+                                            value={customerName}
+                                            onChange={(e) => setCustomerName(e.target.value)}
+                                            placeholder="Full name"
+                                            autoComplete="name"
+                                        />
+                                    </div>
+                                    <div className="tm-form-field">
+                                        <label htmlFor="chk-phone">Contact Phone</label>
+                                        <input
+                                            id="chk-phone"
+                                            type="tel"
+                                            className="tm-form-input"
+                                            value={customerPhone}
+                                            onChange={(e) => setCustomerPhone(e.target.value)}
+                                            placeholder="+1 555 0100"
+                                            autoComplete="tel"
+                                        />
+                                    </div>
+                                    <div className="tm-form-field">
+                                        <label htmlFor="chk-addr">Shipping Address *</label>
+                                        <textarea
+                                            id="chk-addr"
+                                            required
+                                            rows={2}
+                                            className="tm-form-textarea"
+                                            value={shippingAddress}
+                                            onChange={(e) => setShippingAddress(e.target.value)}
+                                            placeholder="Street address, City, Postal Code"
+                                            autoComplete="street-address"
+                                        />
+                                    </div>
+                                </div>
+
+                                {checkoutError && (
+                                    <div className="tm-checkout-alert" role="alert">
+                                        <i className="fas fa-triangle-exclamation" style={{ marginTop: 2 }} aria-hidden="true"></i>
+                                        <span>{checkoutError}</span>
+                                    </div>
+                                )}
+
+                                <div className="tm-eco-guarantee">
+                                    <i className="fas fa-seedling" aria-hidden="true"></i>
+                                    <span>
+                                        Final pricing, taxes, and available vendor stock are verified securely on the server when placing your order.
+                                    </span>
+                                </div>
+
+                                <button
+                                    type="submit"
+                                    className="tm-checkout-submit-btn"
+                                    disabled={checkingOut || clearingCart}
+                                >
+                                    {checkingOut ? (
+                                        <>
+                                            <div className="tm-btn-spinner" aria-hidden="true"></div>
+                                            <span>Verifying &amp; Placing Order…</span>
+                                        </>
+                                    ) : (
+                                        <>
+                                            <i className="fas fa-lock" aria-hidden="true"></i>
+                                            <span>Place Verified Order · ${formatShopCurrency(total)}</span>
+                                        </>
+                                    )}
+                                </button>
+
+                                <div className="tm-trust-strip">
+                                    <span><i className="fas fa-shield-alt" aria-hidden="true"></i> Server-Verified</span>
+                                    <span><i className="fas fa-undo" aria-hidden="true"></i> 30-Day Returns</span>
+                                    <span><i className="fas fa-leaf" aria-hidden="true"></i> Eco-Certified</span>
+                                </div>
+                            </form>
+
+                            <button
+                                type="button"
+                                className="tm-wishlist-shortcut"
+                                onClick={() => navigate('/wishlist')}
+                            >
+                                <i className="fas fa-heart" aria-hidden="true"></i>
+                                <span>View Saved Wishlist</span>
+                            </button>
+                        </aside>
+                    </div>
+                )}
             </main>
 
-            <style>{`
-                /* ─── Page Shell ─── */
-                .cart-page {
-                    min-height: 100vh;
-                    background: #f8fafc;
-                    padding-bottom: 80px;
-                }
-                .cart-main {
-                    padding-top: 110px;
-                    max-width: 1280px;
-                }
+            {pendingPaymentGroup && (
+                <div className="tm-pay-backdrop">
+                    <div className="tm-pay-modal" role="dialog" aria-modal="true" aria-labelledby="pay-modal-title">
+                        <span className="tm-pay-mode-pill">
+                            <i className="fas fa-flask" aria-hidden="true"></i>
+                            SIMULATED / TEST PAYMENT MODE
+                        </span>
+                        <h2 id="pay-modal-title">Verify Payment to Finalize Order</h2>
+                        <p className="tm-pay-desc">
+                            Inventory has been reserved for 15 minutes and {pendingPaymentGroup.orderIds.length} vendor order(s) were created with <strong>paymentStatus: pending</strong>. Complete test verification below.
+                        </p>
 
-                /* ─── Page Hero ─── */
-                .page-hero {
-                    display: flex;
-                    align-items: center;
-                    gap: 20px;
-                    margin-bottom: 36px;
-                    flex-wrap: wrap;
-                }
-                .page-hero__icon {
-                    width: 56px; height: 56px;
-                    border-radius: 16px;
-                    display: flex; align-items: center; justify-content: center;
-                    font-size: 1.4rem;
-                    box-shadow: 0 8px 20px rgba(16,185,129,0.2);
-                    flex-shrink: 0;
-                }
-                .page-hero__title { font-size: 1.875rem; font-weight: 800; color: #0f172a; margin: 0 0 4px; }
-                .page-hero__sub   { color: #64748b; font-size: 0.95rem; margin: 0; }
-                .page-hero__clear {
-                    margin-left: auto;
-                    display: flex; align-items: center; gap: 8px;
-                    padding: 10px 18px;
-                    background: #fee2e2; color: #dc2626;
-                    border: none; border-radius: 10px;
-                    font-weight: 700; font-size: 0.85rem; cursor: pointer;
-                    transition: all 0.2s;
-                }
-                .page-hero__clear--confirm {
-                    background: #dc2626 !important;
-                    color: white !important;
-                    border-radius: 10px;
-                }
+                        <div className="tm-pay-details-box">
+                            <div className="tm-pay-detail-row">
+                                <span>Order Group</span>
+                                <code>{pendingPaymentGroup.groupId}</code>
+                            </div>
+                            <div className="tm-pay-detail-row">
+                                <span>Vendor Orders</span>
+                                <strong>{pendingPaymentGroup.orderIds.length}</strong>
+                            </div>
+                            <div className="tm-pay-detail-row">
+                                <span>Server Verified Total</span>
+                                <strong>${formatShopCurrency(pendingPaymentGroup.total)}</strong>
+                            </div>
+                        </div>
 
-                /* ─── Layout ─── */
-                .cart-layout {
-                    display: grid;
-                    grid-template-columns: 1fr 360px;
-                    gap: 28px;
-                    align-items: start;
-                }
-                @media (max-width: 1024px) {
-                    .cart-layout { grid-template-columns: 1fr; }
-                }
+                        {checkoutError && (
+                            <div className="tm-checkout-alert" role="alert">
+                                <i className="fas fa-triangle-exclamation" style={{ marginTop: 2 }} aria-hidden="true"></i>
+                                <span>{checkoutError}</span>
+                            </div>
+                        )}
 
-                /* ─── Items Panel ─── */
-                .cart-items-panel {
-                    background: white;
-                    border-radius: 20px;
-                    border: 1px solid #e2e8f0;
-                    overflow: hidden;
-                    box-shadow: 0 4px 16px rgba(0,0,0,0.05);
-                }
-                .cart-items-header {
-                    display: grid;
-                    grid-template-columns: 88px 1fr 120px 110px 44px;
-                    gap: 16px;
-                    padding: 16px 24px;
-                    background: #f8fafc;
-                    border-bottom: 1px solid #e2e8f0;
-                    font-size: 0.75rem;
-                    font-weight: 700;
-                    text-transform: uppercase;
-                    letter-spacing: 0.06em;
-                    color: #64748b;
-                }
-                .cart-items-header__qty { text-align: center; }
-                .cart-items-header__price { text-align: right; }
+                        <div className="tm-pay-actions">
+                            <button
+                                type="button"
+                                className="tm-pay-btn-confirm"
+                                disabled={verifyingPayment}
+                                onClick={() => handleSimulatedPayment('success')}
+                            >
+                                <i className={`fas ${verifyingPayment ? 'fa-spinner fa-spin' : 'fa-check-circle'}`} aria-hidden="true"></i>
+                                <span>{verifyingPayment ? 'Processing…' : 'Confirm Simulated Payment (Paid)'}</span>
+                            </button>
+                            <button
+                                type="button"
+                                className="tm-pay-btn-fail"
+                                disabled={verifyingPayment}
+                                onClick={() => handleSimulatedPayment('fail')}
+                            >
+                                <i className="fas fa-times-circle" aria-hidden="true"></i>
+                                <span>Simulate Payment Failure (Release Stock)</span>
+                            </button>
+                            <button
+                                type="button"
+                                className="tm-pay-btn-later"
+                                disabled={verifyingPayment}
+                                onClick={handlePayLater}
+                            >
+                                Pay Later in My Orders
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
 
-                .cart-items-list { display: flex; flex-direction: column; }
-
-                /* ─── Cart Item ─── */
-                .cart-item {
-                    display: grid;
-                    grid-template-columns: 88px 1fr 120px 110px 44px;
-                    gap: 16px;
-                    padding: 20px 24px;
-                    border-bottom: 1px solid #f1f5f9;
-                    align-items: center;
-                    transition: background 0.15s;
-                }
-                .cart-item:last-child { border-bottom: none; }
-                .cart-item:hover { background: #fafbff; }
-                @media (max-width: 640px) {
-                    .cart-item { grid-template-columns: 70px 1fr; grid-template-rows: auto auto auto; gap: 12px; }
-                    .cart-item__stepper, .cart-item__price, .cart-item__remove { grid-column: 2; }
-                }
-
-                .cart-item__thumb {
-                    width: 88px; height: 88px;
-                    border-radius: 12px; overflow: hidden;
-                    background: #f1f5f9; flex-shrink: 0; cursor: pointer;
-                    border: 1px solid #e2e8f0;
-                }
-                .cart-item__thumb img { width: 100%; height: 100%; object-fit: cover; }
-
-                .cart-item__info { display: flex; flex-direction: column; gap: 4px; }
-                .cart-item__cat {
-                    font-size: 0.65rem; font-weight: 700;
-                    text-transform: uppercase; letter-spacing: 0.07em;
-                    color: #64748b;
-                }
-                .cart-item__name {
-                    font-size: 0.95rem; font-weight: 700; color: #1e293b;
-                    cursor: pointer; transition: color 0.2s;
-                    display: -webkit-box;
-                    -webkit-line-clamp: 2;
-                    -webkit-box-orient: vertical;
-                    overflow: hidden;
-                }
-                .cart-item__name:hover { color: #10b981; }
-                .cart-item__eco { font-size: 0.75rem; color: #10b981; font-weight: 600; }
-                .cart-item__eco i { margin-right: 4px; }
-
-                /* Quantity stepper */
-                .cart-item__stepper {
-                    display: flex; align-items: center; gap: 4px;
-                    background: #f8fafc; border-radius: 10px;
-                    border: 1px solid #e2e8f0; overflow: hidden;
-                }
-                .stepper-btn {
-                    width: 32px; height: 36px;
-                    background: none; border: none;
-                    color: #64748b; font-size: 0.75rem; cursor: pointer;
-                    transition: all 0.15s; display: flex; align-items: center; justify-content: center;
-                }
-                .stepper-btn:hover { background: #e2e8f0; color: #10b981; }
-                .stepper-value {
-                    min-width: 28px; text-align: center;
-                    font-weight: 700; font-size: 0.9rem; color: #1e293b;
-                }
-
-                .cart-item__price { text-align: right; }
-                .cart-item__line-total { font-size: 1.05rem; font-weight: 800; color: #0f172a; display: block; }
-                .cart-item__unit-price { font-size: 0.75rem; color: #94a3b8; display: block; margin-top: 2px; }
-
-                .cart-item__remove {
-                    width: 36px; height: 36px;
-                    border-radius: 10px; border: 1px solid #fee2e2;
-                    background: white; color: #ef4444;
-                    display: flex; align-items: center; justify-content: center;
-                    font-size: 0.8rem; cursor: pointer; transition: all 0.2s;
-                }
-                .cart-item__remove:hover { background: #fee2e2; }
-
-                .continue-btn {
-                    display: flex; align-items: center; gap: 8px;
-                    padding: 14px 24px;
-                    color: #64748b; font-weight: 600; font-size: 0.875rem;
-                    border: none; background: none; cursor: pointer;
-                    transition: color 0.2s;
-                    border-top: 1px solid #f1f5f9; width: 100%;
-                }
-                .continue-btn:hover { color: #10b981; }
-
-                /* ─── Summary Card ─── */
-                .cart-summary-panel { display: flex; flex-direction: column; gap: 16px; }
-                .cart-summary-card {
-                    background: white;
-                    border-radius: 20px;
-                    border: 1px solid #e2e8f0;
-                    padding: 24px;
-                    box-shadow: 0 4px 16px rgba(0,0,0,0.05);
-                    position: sticky; top: 100px;
-                    display: flex; flex-direction: column;
-                }
-                .cart-summary-title { font-size: 1.125rem; font-weight: 800; margin-bottom: 20px; color: #0f172a; }
-
-                .cart-summary-rows { display: flex; flex-direction: column; gap: 14px; margin-bottom: 20px; }
-                .cart-summary-row {
-                    display: flex; justify-content: space-between; align-items: center;
-                    font-size: 0.9rem; color: #475569;
-                }
-                .cart-summary-row--eco { color: #059669; }
-                .cart-summary-row--eco i { margin-right: 6px; }
-                .cart-summary-row--total {
-                    font-size: 1.125rem; font-weight: 800; color: #0f172a;
-                }
-                .cart-summary-free { color: #10b981; font-weight: 700; }
-                .cart-summary-divider { height: 1px; background: #f1f5f9; }
-
-                .cart-summary-eco-badge {
-                    display: flex; gap: 12px; align-items: flex-start;
-                    background: #f0fdf4; border: 1px solid #bbf7d0;
-                    border-radius: 12px; padding: 14px;
-                    margin-bottom: 20px;
-                    font-size: 0.82rem; color: #166534; line-height: 1.5;
-                }
-                .cart-summary-eco-badge i { font-size: 1.1rem; color: #10b981; margin-top: 2px; flex-shrink: 0; }
-                .cart-summary-eco-badge p { margin: 0; }
-
-                .checkout-btn {
-                    width: 100%; padding: 16px;
-                    background: linear-gradient(135deg, #10b981, #059669);
-                    color: white; border: none; border-radius: 12px;
-                    font-weight: 800; font-size: 1rem; cursor: pointer;
-                    transition: all 0.25s;
-                    display: flex; align-items: center; justify-content: center; gap: 10px;
-                    box-shadow: 0 6px 20px rgba(16,185,129,0.35);
-                    margin-bottom: 16px;
-                }
-                .checkout-btn:hover:not(:disabled) {
-                    transform: translateY(-2px);
-                    box-shadow: 0 10px 28px rgba(16,185,129,0.45);
-                }
-                .checkout-btn:disabled { opacity: 0.8; cursor: not-allowed; }
-                .checkout-spinner {
-                    width: 20px; height: 20px;
-                    border: 2px solid rgba(255,255,255,0.4);
-                    border-top-color: white;
-                    border-radius: 50%;
-                    animation: wl-spin 0.8s linear infinite;
-                }
-                @keyframes wl-spin { to { transform: rotate(360deg); } }
-
-                .cart-summary-trust {
-                    display: flex; justify-content: space-between;
-                    font-size: 0.72rem; color: #64748b; font-weight: 600;
-                }
-                .cart-summary-trust span { display: flex; align-items: center; gap: 5px; }
-
-                .wishlist-link-btn {
-                    display: flex; align-items: center; justify-content: center; gap: 8px;
-                    padding: 12px;
-                    background: white; color: #ef4444;
-                    border: 1.5px solid #fecdd3;
-                    border-radius: 12px; font-weight: 700; font-size: 0.875rem;
-                    cursor: pointer; transition: all 0.2s;
-                }
-                .wishlist-link-btn:hover { background: #fff5f5; border-color: #ef4444; }
-
-                /* ─── Empty ─── */
-                .page-empty {
-                    display: flex; flex-direction: column;
-                    align-items: center; justify-content: center;
-                    padding: 100px 20px; text-align: center;
-                }
-                .page-empty__icon { font-size: 4rem; margin-bottom: 20px; }
-                .page-empty h2 { font-size: 1.5rem; color: #1e293b; margin-bottom: 10px; }
-                .page-empty p { color: #64748b; margin-bottom: 28px; max-width: 380px; }
-                .page-empty__btn {
-                    display: inline-flex; align-items: center; gap: 8px;
-                    padding: 12px 28px;
-                    background: linear-gradient(135deg, #10b981, #059669);
-                    color: white; border: none; border-radius: 10px;
-                    font-weight: 700; font-size: 0.95rem; cursor: pointer;
-                    transition: all 0.2s;
-                    box-shadow: 0 6px 16px rgba(16,185,129,0.3);
-                }
-                .page-empty__btn:hover { transform: translateY(-2px); }
-
-                /* ─── Toast ─── */
-                .page-toast {
-                    position: fixed; bottom: 32px; left: 50%;
-                    transform: translateX(-50%);
-                    background: #0f172a; color: white;
-                    padding: 13px 26px; border-radius: 50px;
-                    font-weight: 600; font-size: 0.9rem;
-                    z-index: 9999; white-space: nowrap;
-                    animation: toast-up 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
-                    box-shadow: 0 10px 28px rgba(0,0,0,0.2);
-                }
-                @keyframes toast-up {
-                    from { opacity: 0; transform: translateX(-50%) translateY(16px) scale(0.92); }
-                    to   { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
-                }
-            `}</style>
+            <Footer />
         </div>
     );
 };

@@ -499,6 +499,55 @@
     align-items: stretch;
 }
 
+/* Quantity Selector */
+.pd-quantity-selector {
+    display: inline-flex;
+    align-items: center;
+    height: 54px;
+    background: var(--pd-white);
+    border: 1.5px solid var(--pd-border);
+    border-radius: var(--pd-radius-md);
+    padding: 0 4px;
+    gap: 4px;
+    box-sizing: border-box;
+    flex-shrink: 0;
+}
+
+.pd-qty-btn {
+    width: 36px;
+    height: 36px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: transparent;
+    border: none;
+    border-radius: 8px;
+    color: var(--pd-forest);
+    font-size: 0.85rem;
+    cursor: pointer;
+    transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+.pd-qty-btn:hover:not(:disabled) {
+    background-color: var(--pd-mint);
+    color: var(--pd-green-hover);
+}
+
+.pd-qty-btn:disabled {
+    color: var(--pd-text-3);
+    cursor: not-allowed;
+    opacity: 0.5;
+}
+
+.pd-qty-value {
+    min-width: 30px;
+    text-align: center;
+    font-size: 0.98rem;
+    font-weight: 700;
+    color: var(--pd-forest);
+    user-select: none;
+}
+
 .pd-add-to-cart-btn {
     flex: 1;
     height: 54px;
@@ -1042,6 +1091,11 @@
 
     .pd-action-row {
         gap: 10px;
+        flex-wrap: wrap;
+    }
+
+    .pd-quantity-selector {
+        height: 50px;
     }
 
     .pd-add-to-cart-btn {

@@ -1,0 +1,16 @@
+{
+  "name": "terramart-marketplace",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test:unit": "node --test tests/unit_logic.test.mjs",
+    "test:rules": "firebase emulators:exec --only database --project test-21190 \"node --test tests/rules.test.mjs\"",
+    "test:functions": "firebase emulators:exec --only auth,database,functions --project test-21190 \"node --test tests/checkout_and_admin.test.mjs\"",
+    "test:emulators": "firebase emulators:exec --only auth,database,functions --project test-21190 \"node --test --test-concurrency=1 tests/rules.test.mjs tests/checkout_and_admin.test.mjs tests/e2e_client_sdk.test.mjs\""
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^3.0.4",
+    "firebase": "^13.4.0",
+    "firebase-tools": "^13.34.0"
+  }
+}

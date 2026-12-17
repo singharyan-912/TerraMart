@@ -1,7 +1,16 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { auth, database, ref, get, GoogleAuthProvider, signInWithPopup } from '../firebase/config';
 import { signInWithEmailAndPassword } from 'firebase/auth';
+import { useAuth } from '../context/AuthContext';
+import {
+    resolveHomePathForUser,
+    resolveEffectiveAuthState,
+    mapAuthErrorMessage,
+    getPendingOnboardingRole,
+    clearPendingOnboardingRole,
+} from '../utils/accessControl';
+import { submitOnboardingProfile } from '../utils/onboarding';
 import '../assets/css/auth.css';
 
 const Login = () => {
@@ -12,99 +21,118 @@ const Login = () => {
     const [isLoading, setIsLoading] = useState(false);
     const [forgotMsg, setForgotMsg] = useState('');
     const navigate = useNavigate();
+    const {
+        currentUser,
+        userRole,
+        vendorStatus,
+        accountStatus,
+        loading: authLoading,
+        refreshAuthSession,
+    } = useAuth();
+
+    useEffect(() => {
+        if (!authLoading && !isLoading && currentUser && userRole) {
+            navigate(resolveHomePathForUser(userRole, vendorStatus, accountStatus), { replace: true });
+        }
+    }, [authLoading, isLoading, currentUser, userRole, vendorStatus, accountStatus, navigate]);
+
+    const routeAuthenticatedUser = async (user, isGoogleFlow = false) => {
+        const tokenResult = await user.getIdTokenResult(true);
+        const claims = tokenResult?.claims || {};
+        const isAdminClaim = claims.admin === true;
+
+        const userRef = ref(database, `users/${user.uid}`);
+        const snapshot = await get(userRef);
+
+        if (!snapshot.exists()) {
+            if (isAdminClaim) {
+                clearPendingOnboardingRole();
+                await refreshAuthSession();
+                navigate('/admin/dashboard', { replace: true });
+                return;
+            }
+            if (isGoogleFlow) {
+                // Respect pending vendor signup intent if user switched from Signup -> Login before finishing
+                if (getPendingOnboardingRole() === 'vendor') {
+                    await refreshAuthSession();
+                    navigate('/complete-profile', { replace: true });
+                    return;
+                }
+
+                // First-time Google Sign-In on Login page: provision customer via onboarding service (with RTDB rules-enforced fallback)
+                const displayName = user.displayName || (user.email ? user.email.split('@')[0] : 'Customer');
+                await submitOnboardingProfile({
+                    user,
+                    role: 'customer',
+                    name: displayName,
+                    email: user.email || '',
+                    photoURL: user.photoURL || '',
+                });
+
+                clearPendingOnboardingRole();
+                await refreshAuthSession();
+                navigate('/customer', { replace: true });
+                return;
+            }
+            // Missing RTDB profile -> send to safe profile completion (no elevated access granted)
+            await refreshAuthSession();
+            navigate('/complete-profile', { replace: true });
+            return;
+        }
+
+        const userData = snapshot.val();
+        const preResolved = resolveEffectiveAuthState({ claims, userData, vendorData: null });
+
+        let vendorData = null;
+        if (preResolved.userRole === 'vendor') {
+            const vendorSnap = await get(ref(database, `vendors/${user.uid}`));
+            vendorData = vendorSnap.exists() ? vendorSnap.val() : null;
+        }
+
+        const resolved = resolveEffectiveAuthState({ claims, userData, vendorData });
+        clearPendingOnboardingRole();
+        await refreshAuthSession();
+        navigate(resolveHomePathForUser(resolved.userRole, resolved.vendorStatus, resolved.accountStatus), { replace: true });
+    };
 
     const handleLogin = async (e) => {
         e.preventDefault();
+        if (isLoading) return;
+
+        const trimmedEmail = email.trim();
+        if (!trimmedEmail || !password) {
+            setError('Please enter both your email address and password.');
+            return;
+        }
+
         setError('');
         setForgotMsg('');
         setIsLoading(true);
 
         try {
-            const userCredential = await signInWithEmailAndPassword(auth, email.trim(), password);
-            const user = userCredential.user;
-
-            // Fetch role from RTDB
-            const userRef = ref(database, `users/${user.uid}`);
-            const snapshot = await get(userRef);
-            
-            let role = 'customer';
-            if (snapshot.exists()) {
-                role = snapshot.val().role;
-            } else {
-                // Email fallback for legacy accounts
-                const allUsersRef = ref(database, 'users');
-                const allUsersSnap = await get(allUsersRef);
-                if (allUsersSnap.exists()) {
-                    const users = allUsersSnap.val();
-                    const foundKey = Object.keys(users).find(key => users[key].email === email.trim());
-                    if (foundKey) role = users[foundKey].role;
-                }
-            }
-
-            // Redirect based on role
-            switch (role) {
-                case 'customer': navigate('/customer'); break;
-                case 'vendor': navigate('/vendor/dashboard'); break;
-                case 'admin': navigate('/admin/dashboard'); break;
-                default: navigate('/');
-            }
+            const userCredential = await signInWithEmailAndPassword(auth, trimmedEmail, password);
+            await routeAuthenticatedUser(userCredential.user, false);
         } catch (err) {
-            // Firebase Auth v10+ uses 'auth/invalid-credential' for both
-            // wrong password and unknown email (security best practice)
-            const code = err.code || '';
-            if (
-                code === 'auth/invalid-credential' ||
-                code === 'auth/user-not-found' ||
-                code === 'auth/wrong-password' ||
-                code === 'auth/invalid-email'
-            ) {
-                setError('Invalid email or password. Please try again.');
-            } else if (code === 'auth/too-many-requests') {
-                setError('Too many failed attempts. Please try again later or reset your password.');
-            } else if (code === 'auth/network-request-failed') {
-                setError('Network error. Please check your internet connection.');
-            } else {
-                setError('Sign in failed. Please check your credentials and try again.');
-            }
+            console.error('Email sign-in error:', err);
+            setError(mapAuthErrorMessage(err, 'login'));
         } finally {
             setIsLoading(false);
         }
     };
 
-    // ── Google Sign-in ───────────────────────────────────────────────────────────
     const handleGoogleLogin = async () => {
+        if (isLoading) return;
         setError('');
         setForgotMsg('');
         setIsLoading(true);
         const provider = new GoogleAuthProvider();
+        provider.setCustomParameters({ prompt: 'select_account' });
         try {
             const result = await signInWithPopup(auth, provider);
-            const user = result.user;
-
-            // Fetch role from RTDB
-            const snapshot = await get(ref(database, `users/${user.uid}`));
-            let role = 'customer';
-            if (snapshot.exists()) {
-                role = snapshot.val().role;
-            }
-
-            // Redirect based on role
-            switch (role) {
-                case 'vendor': navigate('/vendor/dashboard'); break;
-                case 'admin': navigate('/admin/dashboard'); break;
-                default: navigate('/customer');
-            }
+            await routeAuthenticatedUser(result.user, true);
         } catch (err) {
-            const code = err.code || '';
-            if (code === 'auth/popup-blocked') {
-                setError('Pop-up was blocked by your browser. Please allow pop-ups for this site and try again.');
-            } else if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-                setError('Google sign-in was cancelled. Please try again.');
-            } else if (code === 'auth/network-request-failed') {
-                setError('Network error. Please check your internet connection.');
-            } else {
-                setError('Google sign-in failed. Please try again.');
-            }
+            console.error('Google sign-in error:', err);
+            setError(mapAuthErrorMessage(err, 'google'));
         } finally {
             setIsLoading(false);
         }
@@ -137,7 +165,6 @@ const Login = () => {
                             Access your personalized marketplace to explore sustainable technology, manage your purchases, and make a positive environmental impact.
                         </p>
 
-                        {/* Non-numeric sustainable benefit cards per safeguard 4 */}
                         <div className="auth-benefit-cards">
                             <div className="benefit-card">
                                 <div className="benefit-icon">
@@ -164,7 +191,6 @@ const Login = () => {
                 {/* Right Side: Authentication Form */}
                 <div className="auth-form-side">
                     <div className="auth-form-wrapper">
-                        {/* Mobile Brand Header */}
                         <div className="auth-mobile-brand">
                             <span className="mobile-brand-icon">
                                 <i className="fas fa-leaf"></i>
@@ -198,15 +224,15 @@ const Login = () => {
                                     <span className="auth-input-icon" aria-hidden="true">
                                         <i className="fas fa-envelope"></i>
                                     </span>
-                                    <input 
+                                    <input
                                         id="login-email"
-                                        type="email" 
-                                        placeholder="name@company.com" 
+                                        type="email"
+                                        placeholder="name@company.com"
                                         value={email}
                                         onChange={(e) => setEmail(e.target.value)}
                                         className="auth-input"
                                         autoComplete="email"
-                                        required 
+                                        required
                                     />
                                 </div>
                             </div>
@@ -214,8 +240,8 @@ const Login = () => {
                             <div className="auth-field-group">
                                 <div className="auth-label-row">
                                     <label htmlFor="login-password" className="auth-label">Password</label>
-                                    <button 
-                                        type="button" 
+                                    <button
+                                        type="button"
                                         onClick={handleForgotPasswordClick}
                                         className="auth-link-forgot"
                                     >
@@ -226,17 +252,16 @@ const Login = () => {
                                     <span className="auth-input-icon" aria-hidden="true">
                                         <i className="fas fa-lock"></i>
                                     </span>
-                                    <input 
+                                    <input
                                         id="login-password"
-                                        type={showPassword ? 'text' : 'password'} 
-                                        placeholder="••••••••" 
+                                        type={showPassword ? 'text' : 'password'}
+                                        placeholder="••••••••"
                                         value={password}
                                         onChange={(e) => setPassword(e.target.value)}
                                         className="auth-input has-toggle"
                                         autoComplete="current-password"
-                                        required 
+                                        required
                                     />
-                                    {/* Safeguard 1: No tabIndex={-1}, accessible aria-label and keyboard-focusable */}
                                     <button
                                         type="button"
                                         className="auth-password-toggle"
@@ -263,14 +288,12 @@ const Login = () => {
                             </button>
                         </form>
 
-                        {/* Divider */}
                         <div className="auth-divider" role="separator" aria-label="Alternative sign-in method">
                             <span className="auth-divider-line"></span>
                             <span className="auth-divider-text">OR CONTINUE WITH</span>
                             <span className="auth-divider-line"></span>
                         </div>
 
-                        {/* Google Sign-In */}
                         <button
                             type="button"
                             className="auth-btn-google"
@@ -278,11 +301,11 @@ const Login = () => {
                             disabled={isLoading}
                         >
                             <svg className="google-svg-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="20" height="20" aria-hidden="true">
-                                <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
-                                <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>
-                                <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>
-                                <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>
-                                <path fill="none" d="M0 0h48v48H0z"/>
+                                <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
+                                <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
+                                <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
+                                <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
+                                <path fill="none" d="M0 0h48v48H0z" />
                             </svg>
                             <span>Continue with Google</span>
                         </button>

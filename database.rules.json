@@ -1,0 +1,121 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+
+    "users": {
+      ".read": "auth != null && auth.token.admin === true",
+      "$uid": {
+        ".read": "auth != null && (auth.uid === $uid || auth.token.admin === true)",
+        ".write": "auth != null && (auth.token.admin === true || (auth.uid === $uid && newData.exists() && ((!data.exists() && (newData.child('role').val() === 'customer' || newData.child('role').val() === 'vendor') && (!newData.child('accountStatus').exists() || newData.child('accountStatus').val() === 'active') && (!newData.child('uid').exists() || newData.child('uid').val() === $uid)) || (data.exists() && newData.child('role').val() === data.child('role').val() && (!newData.child('accountStatus').exists() ? !data.child('accountStatus').exists() : newData.child('accountStatus').val() === data.child('accountStatus').val()) && (!newData.child('uid').exists() || newData.child('uid').val() === $uid) && (!newData.child('email').exists() ? !data.child('email').exists() : newData.child('email').val() === data.child('email').val())))))"
+      }
+    },
+
+    "vendors": {
+      ".indexOn": ["approvalStatus"],
+      ".read": "auth != null && auth.token.admin === true",
+      "$uid": {
+        ".read": "auth != null && (auth.uid === $uid || auth.token.admin === true)",
+        ".write": "auth != null && (auth.token.admin === true || (auth.uid === $uid && newData.exists() && root.child('users').child(auth.uid).child('role').val() === 'vendor' && ((!data.exists() && newData.child('approvalStatus').val() === 'pending' && newData.child('ownerUid').val() === $uid && newData.child('vendorId').val() === $uid && !newData.child('approvedBy').exists() && !newData.child('approvedAt').exists() && !newData.child('rejectionReason').exists() && !newData.child('suspendedBy').exists()) || (data.exists() && newData.child('approvalStatus').val() === data.child('approvalStatus').val() && newData.child('ownerUid').val() === data.child('ownerUid').val() && newData.child('vendorId').val() === data.child('vendorId').val() && (!newData.child('approvedBy').exists() ? !data.child('approvedBy').exists() : newData.child('approvedBy').val() === data.child('approvedBy').val()) && (!newData.child('approvedAt').exists() ? !data.child('approvedAt').exists() : newData.child('approvedAt').val() === data.child('approvedAt').val()) && (!newData.child('rejectionReason').exists() ? !data.child('rejectionReason').exists() : newData.child('rejectionReason').val() === data.child('rejectionReason').val()) && (!newData.child('suspendedBy').exists() ? !data.child('suspendedBy').exists() : newData.child('suspendedBy').val() === data.child('suspendedBy').val())))))"
+      }
+    },
+
+    "public_products": {
+      ".indexOn": ["category", "ecoRating", "price", "userId"],
+      ".read": true,
+      ".write": "auth != null && auth.token.admin === true"
+    },
+
+    "products": {
+      ".indexOn": ["userId", "status", "category"],
+      ".read": "auth != null && (auth.token.admin === true || (query.orderByChild === 'userId' && query.equalTo === auth.uid))",
+      "$productId": {
+        ".read": "auth != null && (auth.token.admin === true || data.child('userId').val() === auth.uid)",
+        ".write": "auth != null && (auth.token.admin === true || (root.child('users').child(auth.uid).child('role').val() === 'vendor' && root.child('vendors').child(auth.uid).child('approvalStatus').val() === 'approved' && root.child('users').child(auth.uid).child('accountStatus').val() !== 'suspended' && !data.exists() && newData.exists() && newData.child('userId').val() === auth.uid && newData.child('status').val() === 'pending' && newData.child('price').isNumber() && newData.child('price').val() >= 0 && newData.child('stock').isNumber() && newData.child('stock').val() >= 0 && !newData.child('reservations').exists() && !newData.child('restoredOrders').exists()))",
+        "reservations": {
+          ".read": "auth != null && auth.token.admin === true",
+          ".write": false
+        },
+        "restoredOrders": {
+          ".read": "auth != null && auth.token.admin === true",
+          ".write": false
+        }
+      }
+    },
+
+    "carts": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "auth != null && auth.uid === $uid && root.child('users').child(auth.uid).child('accountStatus').val() !== 'suspended'"
+      }
+    },
+
+    "wishlists": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "auth != null && auth.uid === $uid && root.child('users').child(auth.uid).child('accountStatus').val() !== 'suspended'"
+      }
+    },
+
+    "orders": {
+      ".indexOn": ["customerId", "vendorId", "timestamp"],
+      ".read": "auth != null && (auth.token.admin === true || (query.orderByChild === 'customerId' && query.equalTo === auth.uid) || (query.orderByChild === 'vendorId' && query.equalTo === auth.uid))",
+      "$orderId": {
+        ".read": "auth != null && (auth.token.admin === true || data.child('customerId').val() === auth.uid || data.child('vendorId').val() === auth.uid)",
+        ".write": "auth != null && auth.token.admin === true"
+      }
+    },
+
+    "order_groups": {
+      ".indexOn": ["customerId"],
+      ".read": "auth != null && (auth.token.admin === true || (query.orderByChild === 'customerId' && query.equalTo === auth.uid))",
+      "$groupId": {
+        ".read": "auth != null && (auth.token.admin === true || data.child('customerId').val() === auth.uid)",
+        ".write": false
+      }
+    },
+
+    "checkout_sessions": {
+      ".read": false,
+      ".write": false
+    },
+
+    "checkout_idempotency": {
+      ".read": false,
+      ".write": false
+    },
+
+    "admin_operations": {
+      ".read": "auth != null && auth.token.admin === true",
+      ".write": false
+    },
+
+    "reviews": {
+      ".read": true,
+      "$itemId": {
+        ".write": "auth != null && auth.token.admin === true",
+        "$reviewId": {
+          ".write": "auth != null && (auth.token.admin === true || (root.child('users').child(auth.uid).child('accountStatus').val() !== 'suspended' && !data.exists() && newData.exists() && newData.child('userId').val() === auth.uid && newData.child('rating').isNumber() && newData.child('rating').val() >= 1 && newData.child('rating').val() <= 5 && !newData.child('adminResponse').exists() && !newData.child('adminResponded').exists()))"
+        }
+      }
+    },
+
+    "settings": {
+      ".read": "auth != null && auth.token.admin === true",
+      ".write": "auth != null && auth.token.admin === true",
+      "dashboardLogo": {
+        ".read": "auth != null"
+      }
+    },
+
+    "about": {
+      ".read": true,
+      ".write": "auth != null && auth.token.admin === true"
+    },
+
+    "admin_profile": {
+      ".read": "auth != null && auth.token.admin === true",
+      ".write": "auth != null && auth.token.admin === true"
+    }
+  }
+}

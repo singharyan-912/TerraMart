@@ -11,9 +11,12 @@ import Login from "./pages/Login";
 import Signup from "./pages/Signup";
 import ProductDetail from "./pages/ProductDetail";
 import CustomerDashboard from "./pages/CustomerDashboard";
+import CustomerOrders from "./pages/CustomerOrders";
+import CustomerProfile from "./pages/CustomerProfile";
 import Wishlist from "./pages/Wishlist";
 import Cart from "./pages/Cart";
 import VendorDashboard from "./pages/VendorDashboard";
+import VendorStatus from "./pages/VendorStatus";
 import AdminDashboard from "./pages/AdminDashboard";
 
 // BrowserRouter MUST be outermost so all hooks (useNavigate, useLocation)
@@ -29,6 +32,8 @@ function App() {
               <Route path="/" element={<Home />} />
               <Route path="/login" element={<Login />} />
               <Route path="/signup" element={<Signup />} />
+              <Route path="/complete-profile" element={<VendorStatus mode="complete-profile" />} />
+              <Route path="/account-suspended" element={<VendorStatus mode="account-suspended" />} />
 
               {/* Customer Protected Routes */}
               <Route
@@ -36,6 +41,22 @@ function App() {
                 element={
                   <ProtectedRoute requiredRole="customer">
                     <CustomerDashboard />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/customer/orders"
+                element={
+                  <ProtectedRoute requiredRole="customer">
+                    <CustomerOrders />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/customer/profile"
+                element={
+                  <ProtectedRoute requiredRole="customer">
+                    <CustomerProfile />
                   </ProtectedRoute>
                 }
               />
@@ -64,7 +85,33 @@ function App() {
                 }
               />
 
-              {/* Vendor Protected Routes */}
+              {/* Vendor Status Routes (Strictly isolated from dashboard access) */}
+              <Route
+                path="/vendor/pending"
+                element={
+                  <ProtectedRoute requiredRole="vendor" allowVendorStatuses={["pending"]}>
+                    <VendorStatus mode="pending" />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/vendor/rejected"
+                element={
+                  <ProtectedRoute requiredRole="vendor" allowVendorStatuses={["rejected"]}>
+                    <VendorStatus mode="rejected" />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/vendor/suspended"
+                element={
+                  <ProtectedRoute requiredRole="vendor" allowVendorStatuses={["suspended"]}>
+                    <VendorStatus mode="suspended" />
+                  </ProtectedRoute>
+                }
+              />
+
+              {/* Approved Vendor Protected Routes */}
               <Route
                 path="/vendor/dashboard"
                 element={
@@ -106,6 +153,14 @@ function App() {
                 }
               />
               <Route
+                path="/vendor/reviews"
+                element={
+                  <ProtectedRoute requiredRole="vendor">
+                    <VendorDashboard />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
                 path="/vendor/settings"
                 element={
                   <ProtectedRoute requiredRole="vendor">
@@ -132,6 +187,14 @@ function App() {
                 }
               />
               <Route
+                path="/admin/vendors"
+                element={
+                  <ProtectedRoute requiredRole="admin">
+                    <AdminDashboard />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
                 path="/admin/users"
                 element={
                   <ProtectedRoute requiredRole="admin">
@@ -144,6 +207,14 @@ function App() {
                 element={
                   <ProtectedRoute requiredRole="admin">
                     <AdminDashboard />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/admin/products/:id"
+                element={
+                  <ProtectedRoute requiredRole="admin">
+                    <ProductDetail adminPreview />
                   </ProtectedRoute>
                 }
               />

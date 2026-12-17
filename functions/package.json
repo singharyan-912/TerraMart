@@ -1,0 +1,17 @@
+{
+  "name": "terramart-functions",
+  "description": "Firebase Cloud Functions for TerraMart secure checkout, vendor approval, and role claims",
+  "engines": {
+    "node": "22"
+  },
+  "main": "index.js",
+  "scripts": {
+    "serve": "firebase emulators:start --only functions",
+    "shell": "firebase functions:shell",
+    "logs": "firebase functions:log"
+  },
+  "dependencies": {
+    "firebase-admin": "^13.0.1",
+    "firebase-functions": "^6.3.2"
+  }
+}

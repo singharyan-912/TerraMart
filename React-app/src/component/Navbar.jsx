@@ -1,11 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { resolveHomePathForUser } from '../utils/accessControl';
 import { useCart } from '../context/CartContext';
 import { useWishlist } from '../context/WishlistContext';
 
 const Navbar = () => {
-    const { currentUser, userRole, logout } = useAuth();
+    const { currentUser, userRole, vendorStatus, accountStatus, logout } = useAuth();
     const { getCartCount } = useCart();
     const { getWishlistCount } = useWishlist();
     const cartCount = getCartCount();
@@ -69,13 +70,8 @@ const Navbar = () => {
 
     // Role-specific dashboard route
     const getDashboardPath = () => {
-        if (!userRole) return '/login';
-        switch (userRole) {
-            case 'customer': return '/customer';
-            case 'vendor': return '/vendor/dashboard';
-            case 'admin': return '/admin/dashboard';
-            default: return '/';
-        }
+        if (!currentUser) return '/login';
+        return resolveHomePathForUser(userRole, vendorStatus, accountStatus);
     };
 
     return (
@@ -134,8 +130,8 @@ const Navbar = () => {
                         />
                     </div>
 
-                    {/* Cart & Wishlist for Logged-In Customers */}
-                    {currentUser && userRole === 'customer' && (
+                    {/* Cart & Wishlist for All Shoppers (Active counts for Customers/Guests) */}
+                    {(!currentUser || userRole === 'customer') && (
                         <div className="tm-nav-icon-group">
                             <button
                                 type="button"
@@ -189,7 +185,7 @@ const Navbar = () => {
                                             <i className="fas fa-chart-line"></i>
                                             <span>Dashboard</span>
                                         </Link>
-                                        {userRole === 'vendor' && (
+                                        {userRole === 'vendor' && vendorStatus === 'approved' && (
                                             <Link to="/vendor/add-product" className="tm-dropdown-item" role="menuitem">
                                                 <i className="fas fa-plus-circle"></i>
                                                 <span>Add Product</span>
@@ -197,6 +193,14 @@ const Navbar = () => {
                                         )}
                                         {userRole === 'customer' && (
                                             <>
+                                                <Link to="/customer/orders" className="tm-dropdown-item" role="menuitem">
+                                                    <i className="fas fa-box-open"></i>
+                                                    <span>My Orders</span>
+                                                </Link>
+                                                <Link to="/customer/profile" className="tm-dropdown-item" role="menuitem">
+                                                    <i className="fas fa-user"></i>
+                                                    <span>My Profile</span>
+                                                </Link>
                                                 <Link to="/wishlist" className="tm-dropdown-item" role="menuitem">
                                                     <i className="far fa-heart"></i>
                                                     <span>My Wishlist ({wishlistCount})</span>
@@ -282,6 +286,8 @@ const Navbar = () => {
                             <li><Link to={getDashboardPath()} onClick={() => setIsMenuOpen(false)}>My Dashboard</Link></li>
                             {userRole === 'customer' && (
                                 <>
+                                    <li><Link to="/customer/orders" onClick={() => setIsMenuOpen(false)}>My Orders</Link></li>
+                                    <li><Link to="/customer/profile" onClick={() => setIsMenuOpen(false)}>My Profile</Link></li>
                                     <li><Link to="/wishlist" onClick={() => setIsMenuOpen(false)}>Wishlist ({wishlistCount})</Link></li>
                                     <li><Link to="/cart" onClick={() => setIsMenuOpen(false)}>Cart ({cartCount})</Link></li>
                                 </>
@@ -289,10 +295,14 @@ const Navbar = () => {
                             <li><button type="button" onClick={handleLogout} className="tm-drawer-logout">Sign Out</button></li>
                         </>
                     ) : (
-                        <div className="tm-drawer-auth-actions">
-                            <Link to="/login" onClick={() => setIsMenuOpen(false)} className="tm-btn-ghost">Sign In</Link>
-                            <Link to="/signup" onClick={() => setIsMenuOpen(false)} className="tm-btn-nav-primary">Create Account</Link>
-                        </div>
+                        <>
+                            <li><Link to="/wishlist" onClick={() => setIsMenuOpen(false)}>Wishlist ({wishlistCount})</Link></li>
+                            <li><Link to="/cart" onClick={() => setIsMenuOpen(false)}>Cart ({cartCount})</Link></li>
+                            <div className="tm-drawer-auth-actions">
+                                <Link to="/login" onClick={() => setIsMenuOpen(false)} className="tm-btn-ghost">Sign In</Link>
+                                <Link to="/signup" onClick={() => setIsMenuOpen(false)} className="tm-btn-nav-primary">Create Account</Link>
+                            </div>
+                        </>
                     )}
                 </ul>
             </div>

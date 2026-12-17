@@ -3,6 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { database, ref, get } from '../firebase/config';
 import { useCart } from '../context/CartContext';
 import { useWishlist } from '../context/WishlistContext';
+import { useAuth } from '../context/AuthContext';
 import Navbar from '../component/Navbar';
 import ProductCard from '../component/ProductCard';
 import '../assets/css/productdetail.css';
@@ -56,23 +57,26 @@ const SpecTable = ({ rows }) => (
 );
 
 // ─── Main Component ────────────────────────────────────────────────────────────
-const ProductDetail = () => {
+const ProductDetail = ({ adminPreview = false }) => {
     const { id } = useParams();
     const navigate = useNavigate();
 
     const { addToCart } = useCart();
     const { toggleWishlist, isInWishlist } = useWishlist();
+    const { userRole } = useAuth();
+    const isAdminPreview = Boolean(adminPreview) && userRole === 'admin';
 
     const [product, setProduct] = useState(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(null);
+    const [quantity, setQuantity] = useState(1);
     const [addedToCart, setAddedToCart] = useState(false);
     const [toastMessage, setToastMessage] = useState('');
     const [similarProducts, setSimilarProducts] = useState([]);
     const [similarLoading, setSimilarLoading] = useState(false);
     const [imgError, setImgError] = useState(false);
 
-    const inWishlist = product ? isInWishlist(product.id) : false;
+    const inWishlist = !isAdminPreview && product ? isInWishlist(product.id) : false;
 
     // ── Toast helper ───────────────────────────────────────────────────────────
     const showToast = useCallback((msg) => {
@@ -88,13 +92,30 @@ const ProductDetail = () => {
                 setError(null);
                 setImgError(false);
 
-                const snap = await get(ref(database, `products/${id}`));
+                let snap = null;
+                let isPublishedPublicly = false;
+
+                if (isAdminPreview) {
+                    const [privSnap, pubSnap] = await Promise.all([
+                        get(ref(database, `products/${id}`)),
+                        get(ref(database, `public_products/${id}`)),
+                    ]);
+                    isPublishedPublicly = pubSnap.exists();
+                    snap = privSnap.exists() ? privSnap : pubSnap;
+                } else {
+                    snap = await get(ref(database, `public_products/${id}`));
+                    isPublishedPublicly = snap.exists();
+                    if (!snap.exists() && (userRole === 'admin' || userRole === 'vendor')) {
+                        snap = await get(ref(database, `products/${id}`));
+                    }
+                }
 
                 if (snap.exists()) {
                     const d = snap.val();
                     setProduct({
                         id,
                         ...d,
+                        isPublishedPublicly,
                         displayName: d.productName || d.name || 'Eco Product',
                         displayPrice: d.price || '0.00',
                         displayCategory: d.category || 'Environmental',
@@ -103,8 +124,9 @@ const ProductDetail = () => {
                             d.productImage || d.imageURL || d.imageUrl || d.image ||
                             '/asset/green.jpg',
                     });
+                    setQuantity(1);
                 } else {
-                    setError('Product not found');
+                    setError('Product not found or awaiting approval');
                 }
             } catch (err) {
                 console.error('Error fetching product:', err);
@@ -116,16 +138,20 @@ const ProductDetail = () => {
 
         fetchProduct();
         window.scrollTo(0, 0);
-    }, [id]);
+    }, [id, userRole, isAdminPreview]);
 
-    // ── Fetch similar products ─────────────────────────────────────────────────
+    // ── Fetch similar approved products (customer mode only) ──────────────────
     useEffect(() => {
-        if (!product) return;
+        if (!product || isAdminPreview) {
+            setSimilarProducts([]);
+            setSimilarLoading(false);
+            return;
+        }
 
         const fetchSimilar = async () => {
             setSimilarLoading(true);
             try {
-                const snap = await get(ref(database, 'products'));
+                const snap = await get(ref(database, 'public_products'));
                 if (!snap.exists()) return;
 
                 const allData = snap.val();
@@ -133,7 +159,7 @@ const ProductDetail = () => {
                 const currentCat = (product.displayCategory || '').toLowerCase();
 
                 const similar = Object.keys(allData)
-                    .filter(key => key !== id)
+                    .filter(key => key !== id && allData[key]?.status === 'approved')
                     .map(key => {
                         const d = allData[key];
                         return {
@@ -162,17 +188,101 @@ const ProductDetail = () => {
         };
 
         fetchSimilar();
-    }, [product, id]);
+    }, [product, id, isAdminPreview]);
+
+    const renderTopBar = () => {
+        if (!isAdminPreview) {
+            return <Navbar />;
+        }
+        const modStatus = product?.status || 'pending';
+        const badgeColors = modStatus === 'approved'
+            ? { bg: '#DCFCE7', color: '#166534' }
+            : modStatus === 'rejected'
+                ? { bg: '#FEE2E2', color: '#991B1B' }
+                : { bg: '#FEF3C7', color: '#92400E' };
+        return (
+            <header style={{
+                background: '#123D2C',
+                color: '#fff',
+                padding: '14px 24px',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: 12,
+                boxShadow: '0 2px 10px rgba(0,0,0,0.08)',
+            }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
+                    <button
+                        type="button"
+                        onClick={() => navigate('/admin/products')}
+                        style={{
+                            background: 'rgba(255,255,255,0.14)',
+                            color: '#fff',
+                            border: '1px solid rgba(255,255,255,0.24)',
+                            borderRadius: 8,
+                            padding: '8px 14px',
+                            fontWeight: 600,
+                            fontSize: '0.86rem',
+                            cursor: 'pointer',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 8,
+                        }}
+                    >
+                        <i className="fas fa-arrow-left" aria-hidden="true"></i>
+                        Back to Product Listings
+                    </button>
+                    <span style={{ fontWeight: 700, fontSize: '0.95rem', letterSpacing: '0.01em' }}>
+                        TerraMart Admin — Product Preview (Read-Only)
+                    </span>
+                </div>
+                {product && (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <span style={{
+                            padding: '4px 10px',
+                            borderRadius: 9999,
+                            fontSize: '0.75rem',
+                            fontWeight: 700,
+                            textTransform: 'capitalize',
+                            background: badgeColors.bg,
+                            color: badgeColors.color,
+                        }}>
+                            Status: {modStatus}
+                        </span>
+                        <span style={{
+                            padding: '4px 10px',
+                            borderRadius: 9999,
+                            fontSize: '0.75rem',
+                            fontWeight: 700,
+                            background: product.isPublishedPublicly ? '#E9F5EE' : '#F1F5F9',
+                            color: product.isPublishedPublicly ? '#065F46' : '#334155',
+                        }}>
+                            {product.isPublishedPublicly ? 'Published to Marketplace' : 'Not Publicly Listed'}
+                        </span>
+                    </div>
+                )}
+            </header>
+        );
+    };
 
     // ── Handlers ───────────────────────────────────────────────────────────────
-    const handleAddToCart = () => {
-        addToCart(product);
+    const handleAddToCart = async () => {
+        if (isAdminPreview) return;
+        const stockCount = Number(product?.stock ?? 0);
+        if (stockCount <= 0) {
+            showToast('⚠️ This product is currently out of stock.');
+            return;
+        }
+        const safeQty = Math.min(quantity, stockCount);
+        await addToCart(product, safeQty);
         setAddedToCart(true);
-        showToast(`✅ "${product.displayName}" added to cart!`);
+        showToast(`✅ Added ${safeQty} × "${product.displayName}" to cart!`);
         setTimeout(() => setAddedToCart(false), 2000);
     };
 
     const handleWishlist = () => {
+        if (isAdminPreview) return;
         toggleWishlist(product.id);
         showToast(inWishlist ? '💔 Removed from wishlist' : '❤️ Added to wishlist!');
     };
@@ -181,7 +291,7 @@ const ProductDetail = () => {
     if (loading) {
         return (
             <div className="product-detail-page">
-                <Navbar />
+                {renderTopBar()}
                 <div className="pd-loading-wrapper">
                     <div className="pd-spinner" aria-hidden="true"></div>
                     <p>Loading sustainable goodness…</p>
@@ -194,7 +304,7 @@ const ProductDetail = () => {
     if (error || !product) {
         return (
             <div className="product-detail-page">
-                <Navbar />
+                {renderTopBar()}
                 <div className="pd-error-wrapper">
                     <div className="pd-error-card">
                         <span className="pd-error-icon" aria-hidden="true">😕</span>
@@ -203,10 +313,10 @@ const ProductDetail = () => {
                         <button
                             type="button"
                             className="pd-back-mkt-btn"
-                            onClick={() => navigate('/customer')}
+                            onClick={() => navigate(isAdminPreview ? '/admin/products' : '/customer')}
                         >
                             <i className="fas fa-arrow-left" aria-hidden="true"></i>
-                            Back to Marketplace
+                            {isAdminPreview ? 'Back to Product Listings' : 'Back to Marketplace'}
                         </button>
                     </div>
                 </div>
@@ -232,7 +342,7 @@ const ProductDetail = () => {
 
     return (
         <div className="product-detail-page">
-            <Navbar />
+            {renderTopBar()}
 
             {/* Toast Notification */}
             {toastMessage && (
@@ -246,41 +356,66 @@ const ProductDetail = () => {
                 <div className="pd-breadcrumbs-bar">
                     <nav aria-label="Breadcrumb">
                         <ol className="pd-breadcrumb-trail">
-                            <li>
-                                <button type="button" className="pd-breadcrumb-link" onClick={() => navigate('/')}>
-                                    Home
-                                </button>
-                            </li>
-                            <li>
-                                <button type="button" className="pd-breadcrumb-link" onClick={() => navigate('/customer')}>
-                                    Marketplace
-                                </button>
-                            </li>
-                            <li>
-                                <button
-                                    type="button"
-                                    className="pd-breadcrumb-link"
-                                    onClick={() => navigate(`/customer?category=${encodeURIComponent(product.displayCategory)}`)}
-                                >
-                                    {product.displayCategory}
-                                </button>
-                            </li>
-                            <li>
-                                <span className="pd-breadcrumb-current" title={product.displayName}>
-                                    {product.displayName}
-                                </span>
-                            </li>
+                            {isAdminPreview ? (
+                                <>
+                                    <li>
+                                        <button type="button" className="pd-breadcrumb-link" onClick={() => navigate('/admin/dashboard')}>
+                                            Admin Dashboard
+                                        </button>
+                                    </li>
+                                    <li>
+                                        <button type="button" className="pd-breadcrumb-link" onClick={() => navigate('/admin/products')}>
+                                            Product Listings
+                                        </button>
+                                    </li>
+                                    <li>
+                                        <span className="pd-breadcrumb-current">{product.displayCategory}</span>
+                                    </li>
+                                    <li>
+                                        <span className="pd-breadcrumb-current" title={product.displayName}>
+                                            {product.displayName}
+                                        </span>
+                                    </li>
+                                </>
+                            ) : (
+                                <>
+                                    <li>
+                                        <button type="button" className="pd-breadcrumb-link" onClick={() => navigate('/')}>
+                                            Home
+                                        </button>
+                                    </li>
+                                    <li>
+                                        <button type="button" className="pd-breadcrumb-link" onClick={() => navigate('/customer')}>
+                                            Marketplace
+                                        </button>
+                                    </li>
+                                    <li>
+                                        <button
+                                            type="button"
+                                            className="pd-breadcrumb-link"
+                                            onClick={() => navigate(`/customer?category=${encodeURIComponent(product.displayCategory)}`)}
+                                        >
+                                            {product.displayCategory}
+                                        </button>
+                                    </li>
+                                    <li>
+                                        <span className="pd-breadcrumb-current" title={product.displayName}>
+                                            {product.displayName}
+                                        </span>
+                                    </li>
+                                </>
+                            )}
                         </ol>
                     </nav>
 
                     <button
                         type="button"
                         className="pd-back-btn"
-                        onClick={() => navigate(-1)}
-                        aria-label="Go back to previous page"
+                        onClick={() => navigate(isAdminPreview ? '/admin/products' : -1)}
+                        aria-label={isAdminPreview ? 'Back to product listings' : 'Go back to previous page'}
                     >
                         <i className="fas fa-arrow-left" aria-hidden="true"></i>
-                        Back to Results
+                        {isAdminPreview ? 'Back to Products' : 'Back to Results'}
                     </button>
                 </div>
 
@@ -323,10 +458,30 @@ const ProductDetail = () => {
                                 <i className="fas fa-tag" aria-hidden="true"></i>
                                 {product.displayCategory}
                             </span>
-                            <span className="pd-availability-tag in-stock" aria-label="Product is in stock">
-                                <span className="pd-pulse-dot" aria-hidden="true"></span>
-                                In Stock
-                            </span>
+                            {(() => {
+                                const stockQty = Number(product.stock ?? 0);
+                                if (stockQty <= 0) {
+                                    return (
+                                        <span className="pd-availability-tag" style={{ background: '#FEF2F2', color: '#DC2626', border: '1px solid #FECACA' }} aria-label="Out of stock">
+                                            Out of Stock
+                                        </span>
+                                    );
+                                }
+                                if (stockQty <= 5) {
+                                    return (
+                                        <span className="pd-availability-tag" style={{ background: '#FFFBEB', color: '#D97706', border: '1px solid #FDE68A' }} aria-label={`Only ${stockQty} left in stock`}>
+                                            <span className="pd-pulse-dot" style={{ background: '#D97706' }} aria-hidden="true"></span>
+                                            Low Stock ({stockQty} left)
+                                        </span>
+                                    );
+                                }
+                                return (
+                                    <span className="pd-availability-tag in-stock" aria-label={`In stock (${stockQty} available)`}>
+                                        <span className="pd-pulse-dot" aria-hidden="true"></span>
+                                        In Stock ({stockQty} available)
+                                    </span>
+                                );
+                            })()}
                         </div>
 
                         {/* Product Title */}
@@ -410,35 +565,94 @@ const ProductDetail = () => {
                             </p>
                         </div>
 
-                        {/* Purchase Actions */}
-                        <div className="pd-purchase-section">
-                            <div className="pd-action-row">
-                                <button
-                                    type="button"
-                                    className={`pd-add-to-cart-btn ${addedToCart ? 'added' : ''}`}
-                                    onClick={handleAddToCart}
-                                    disabled={addedToCart}
-                                    aria-label={addedToCart ? 'Product added to cart' : `Add ${product.displayName} to cart`}
-                                >
-                                    <i
-                                        className={`fas ${addedToCart ? 'fa-check' : 'fa-shopping-cart'}`}
-                                        aria-hidden="true"
-                                    ></i>
-                                    <span>{addedToCart ? 'Added to Cart!' : 'Add to Cart'}</span>
-                                </button>
-
-                                <button
-                                    type="button"
-                                    className={`pd-wishlist-btn ${inWishlist ? 'active' : ''}`}
-                                    title={inWishlist ? 'Remove from Wishlist' : 'Add to Wishlist'}
-                                    onClick={handleWishlist}
-                                    aria-label={inWishlist ? `Remove ${product.displayName} from wishlist` : `Add ${product.displayName} to wishlist`}
-                                    aria-pressed={inWishlist}
-                                >
-                                    <i className={inWishlist ? 'fas fa-heart' : 'far fa-heart'} aria-hidden="true"></i>
-                                </button>
+                        {/* Purchase Actions (Customer) / Inspection Summary (Admin Preview) */}
+                        {isAdminPreview ? (
+                            <div
+                                className="pd-purchase-section"
+                                style={{
+                                    background: '#F8FAFC',
+                                    border: '1px solid #E2E8F0',
+                                    borderRadius: 14,
+                                    padding: '16px 18px',
+                                }}
+                            >
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
+                                    <strong style={{ color: '#123D2C', fontSize: '0.95rem' }}>
+                                        <i className="fas fa-shield-halved" style={{ marginRight: 8, color: '#0CAF78' }} aria-hidden="true"></i>
+                                        Admin Inspection Mode
+                                    </strong>
+                                    <span style={{ fontSize: '0.78rem', fontWeight: 600, color: '#64748B' }}>
+                                        Customer purchase controls disabled
+                                    </span>
+                                </div>
+                                <div style={{ display: 'grid', gap: 6, fontSize: '0.86rem', color: '#334155' }}>
+                                    <div><strong>Product ID:</strong> <code>{product.id}</code></div>
+                                    <div><strong>Vendor:</strong> {product.vendorName || product.storeName || product.userId || '—'}</div>
+                                    <div><strong>Moderation Status:</strong> <span style={{ textTransform: 'capitalize', fontWeight: 700 }}>{product.status || 'pending'}</span></div>
+                                    <div><strong>Public Marketplace:</strong> {product.isPublishedPublicly ? 'Visible to customers' : 'Hidden (not published)'}</div>
+                                </div>
                             </div>
-                        </div>
+                        ) : (() => {
+                            const stockQty = Number(product.stock ?? 0);
+                            const outOfStock = stockQty <= 0;
+                            const maxAllowed = Math.min(99, Math.max(1, stockQty));
+                            const clampedQty = Math.min(quantity, maxAllowed);
+                            return (
+                                <div className="pd-purchase-section">
+                                    <div className="pd-action-row">
+                                        {/* Quantity Selector */}
+                                        <div className="pd-quantity-selector" role="group" aria-label="Product quantity selector">
+                                            <button
+                                                type="button"
+                                                className="pd-qty-btn"
+                                                onClick={() => setQuantity(q => Math.max(1, q - 1))}
+                                                disabled={outOfStock || clampedQty <= 1}
+                                                aria-label="Decrease quantity"
+                                            >
+                                                <i className="fas fa-minus" aria-hidden="true"></i>
+                                            </button>
+                                            <span className="pd-qty-value" aria-live="polite" aria-atomic="true">
+                                                {outOfStock ? 0 : clampedQty}
+                                            </span>
+                                            <button
+                                                type="button"
+                                                className="pd-qty-btn"
+                                                onClick={() => setQuantity(q => Math.min(maxAllowed, q + 1))}
+                                                disabled={outOfStock || clampedQty >= maxAllowed}
+                                                aria-label="Increase quantity"
+                                            >
+                                                <i className="fas fa-plus" aria-hidden="true"></i>
+                                            </button>
+                                        </div>
+
+                                        <button
+                                            type="button"
+                                            className={`pd-add-to-cart-btn ${addedToCart ? 'added' : ''}`}
+                                            onClick={handleAddToCart}
+                                            disabled={outOfStock || addedToCart}
+                                            aria-label={outOfStock ? 'Out of stock' : addedToCart ? 'Product added to cart' : `Add ${clampedQty} of ${product.displayName} to cart`}
+                                        >
+                                            <i
+                                                className={`fas ${outOfStock ? 'fa-ban' : addedToCart ? 'fa-check' : 'fa-shopping-cart'}`}
+                                                aria-hidden="true"
+                                            ></i>
+                                            <span>{outOfStock ? 'Out of Stock' : addedToCart ? 'Added to Cart!' : 'Add to Cart'}</span>
+                                        </button>
+
+                                        <button
+                                            type="button"
+                                            className={`pd-wishlist-btn ${inWishlist ? 'active' : ''}`}
+                                            title={inWishlist ? 'Remove from Wishlist' : 'Add to Wishlist'}
+                                            onClick={handleWishlist}
+                                            aria-label={inWishlist ? `Remove ${product.displayName} from wishlist` : `Add ${product.displayName} to wishlist`}
+                                            aria-pressed={inWishlist}
+                                        >
+                                            <i className={inWishlist ? 'fas fa-heart' : 'far fa-heart'} aria-hidden="true"></i>
+                                        </button>
+                                    </div>
+                                </div>
+                            );
+                        })()}
 
                         {/* Product Highlights / Benefits */}
                         <div className="pd-highlights-grid">

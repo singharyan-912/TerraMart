@@ -79,29 +79,31 @@ const Home = () => {
             }
         };
 
-        // Fetch Featured Products from RTDB
+        // Fetch Featured Approved Products from trusted public_products node
         const fetchProducts = async () => {
             try {
                 setLoadingProducts(true);
-                const productsRef = ref(database, 'products');
+                const productsRef = ref(database, 'public_products');
                 const snapshot = await get(productsRef);
                 if (snapshot.exists()) {
                     const data = snapshot.val();
-                    const list = Object.keys(data).map(key => ({
-                        id: key,
-                        ...data[key],
-                        displayName: data[key].productName || data[key].name || 'Eco Product',
-                        displayPrice: data[key].price || '0.00',
-                        displayCategory: data[key].category || 'Environmental',
-                        displayEcoRating: data[key].ecoRating || '8',
-                    }));
-                    // Select first 8 products for the landing page showcase
+                    const list = Object.keys(data)
+                        .map(key => ({
+                            id: key,
+                            ...data[key],
+                            displayName: data[key].productName || data[key].name || 'Eco Product',
+                            displayPrice: data[key].price || '0.00',
+                            displayCategory: data[key].category || 'Environmental',
+                            displayEcoRating: data[key].ecoRating || '8',
+                        }))
+                        .filter(p => p.status === 'approved');
                     setFeaturedProducts(list.slice(0, 8));
                 } else {
                     setFeaturedProducts([]);
                 }
             } catch (err) {
                 console.error("Error loading featured products:", err);
+                setFeaturedProducts([]);
             } finally {
                 setLoadingProducts(false);
             }

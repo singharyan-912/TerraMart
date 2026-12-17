@@ -1,77 +1,194 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
-import { database, ref, get, set, remove } from '../firebase/config';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { database, ref, get, set, remove, onValue } from '../firebase/config';
 import { useAuth } from './AuthContext';
+import { normalizeWishlistIds } from '../utils/accessControl';
+import { reconcileWishlistEntries } from '../utils/shopHelpers';
 
 const WishlistContext = createContext();
 
+// eslint-disable-next-line react-refresh/only-export-components
 export const useWishlist = () => useContext(WishlistContext);
 
+const GUEST_WISHLIST_KEY = 'tm_guest_wishlist';
+
+function loadGuestWishlistSync() {
+    try {
+        const raw = localStorage.getItem(GUEST_WISHLIST_KEY);
+        const parsed = raw ? JSON.parse(raw) : [];
+        return normalizeWishlistIds(parsed);
+    } catch {
+        return [];
+    }
+}
+
 export const WishlistProvider = ({ children }) => {
-    const { currentUser } = useAuth();
-    const [wishlist, setWishlist] = useState([]);
-    const [loading, setLoading] = useState(true);
+    const { currentUser, loading: authLoading } = useAuth();
+    const [rtdbState, setRtdbState] = useState({ ownerUid: null, ids: [] });
+    const [guestIds, setGuestIds] = useState(loadGuestWishlistSync);
+    const [syncState, setSyncState] = useState({ signature: '', validIds: [], products: [] });
+    const syncSeqRef = useRef(0);
 
-    // Initial Load - from Database or Local Storage
+    const activeUid = currentUser?.uid || null;
+
     useEffect(() => {
-        const loadWishlist = async () => {
-            setLoading(true);
-            try {
-                if (currentUser) {
-                    // Sync from Database
-                    const wishlistRef = ref(database, `wishlists/${currentUser.uid}`);
-                    const snapshot = await get(wishlistRef);
-                    if (snapshot.exists()) {
-                        const val = snapshot.val();
-                        // Firebase may deserialize a saved array as an object — guard it
-                        setWishlist(Array.isArray(val) ? val : Object.values(val || {}));
-                    } else {
-                        setWishlist([]);
-                    }
-                } else {
-                    // Sync from Local Storage
-                    const savedWishlist = localStorage.getItem('verdant_wishlist') || localStorage.getItem('greentech_wishlist');
-                    setWishlist(savedWishlist ? JSON.parse(savedWishlist) : []);
-                }
-            } catch (error) {
-                console.error("Error loading wishlist:", error);
-            } finally {
-                setLoading(false);
+        if (authLoading || !activeUid) return;
+
+        const wishlistRef = ref(database, `wishlists/${activeUid}`);
+        const unsubscribe = onValue(
+            wishlistRef,
+            (snapshot) => {
+                const ids = snapshot.exists() ? normalizeWishlistIds(snapshot.val()) : [];
+                setRtdbState({ ownerUid: activeUid, ids });
+            },
+            (err) => {
+                console.error('Wishlist RTDB listener error:', err);
+                setRtdbState({ ownerUid: activeUid, ids: [] });
             }
-        };
+        );
 
-        loadWishlist();
-    }, [currentUser]);
+        return () => unsubscribe();
+    }, [activeUid, authLoading]);
 
-    // Save to Database / Local Storage on Change
-    useEffect(() => {
-        if (loading) return; 
+    const rawWishlistIds = useMemo(() => {
+        if (authLoading) return [];
+        if (!activeUid) return guestIds;
+        return rtdbState.ownerUid === activeUid ? rtdbState.ids : [];
+    }, [authLoading, activeUid, guestIds, rtdbState]);
 
-        if (currentUser) {
-            set(ref(database, `wishlists/${currentUser.uid}`), wishlist);
-        } else {
-            localStorage.setItem('verdant_wishlist', JSON.stringify(wishlist));
+    const rawReady = !authLoading && (!activeUid || rtdbState.ownerUid === activeUid);
+    const rawSignature = useMemo(
+        () => `${activeUid || 'guest'}::${rawWishlistIds.join('|')}`,
+        [activeUid, rawWishlistIds]
+    );
+
+    const syncWishlistWithCatalog = useCallback(async (idsSnapshot, uidSnapshot, sigSnapshot) => {
+        const runSeq = ++syncSeqRef.current;
+
+        if (!idsSnapshot || idsSnapshot.length === 0) {
+            return;
         }
-    }, [wishlist, currentUser, loading]);
 
-    const toggleWishlist = (productId) => {
-        setWishlist(prevWishlist => {
-            const isItemInWishlist = prevWishlist.includes(productId);
-            if (isItemInWishlist) {
-                return prevWishlist.filter(id => id !== productId);
-            } else {
-                return [...prevWishlist, productId];
+        try {
+            const entries = await Promise.all(
+                idsSnapshot.map(async (id) => {
+                    const snap = await get(ref(database, `public_products/${id}`));
+                    return [id, snap.exists() ? snap.val() : null];
+                })
+            );
+
+            if (syncSeqRef.current !== runSeq) return;
+
+            const catalogMap = Object.fromEntries(entries);
+            const { validIds, validProducts, staleIds } = reconcileWishlistEntries(idsSnapshot, catalogMap);
+
+            setSyncState({
+                signature: sigSnapshot,
+                validIds,
+                products: validProducts,
+            });
+
+            // Safely prune orphaned / unapproved wishlist IDs so counts stay accurate
+            if (staleIds.length > 0) {
+                if (uidSnapshot) {
+                    await Promise.allSettled(
+                        staleIds.map((staleId) => remove(ref(database, `wishlists/${uidSnapshot}/${staleId}`)))
+                    );
+                } else {
+                    try {
+                        localStorage.setItem(GUEST_WISHLIST_KEY, JSON.stringify(validIds));
+                        setGuestIds(validIds);
+                    } catch {
+                        // ignore localStorage errors
+                    }
+                }
+            }
+        } catch (err) {
+            console.error('Wishlist catalog sync error:', err);
+            if (syncSeqRef.current === runSeq) {
+                setSyncState((prev) => ({
+                    ...prev,
+                    signature: sigSnapshot,
+                    validIds: idsSnapshot,
+                }));
+            }
+        }
+    }, []);
+
+    useEffect(() => {
+        if (!rawReady || rawWishlistIds.length === 0) return;
+        let cancelled = false;
+        Promise.resolve().then(() => {
+            if (!cancelled) {
+                syncWishlistWithCatalog(rawWishlistIds, activeUid, rawSignature);
             }
         });
-    };
+        return () => {
+            cancelled = true;
+        };
+    }, [rawReady, rawWishlistIds, activeUid, rawSignature, syncWishlistWithCatalog]);
 
-    const isInWishlist = (productId) => {
-        return (wishlist || []).includes(productId);
-    };
+    const refreshWishlist = useCallback(() => {
+        if (!rawReady || rawWishlistIds.length === 0) return Promise.resolve();
+        return syncWishlistWithCatalog(rawWishlistIds, activeUid, rawSignature);
+    }, [rawReady, rawWishlistIds, activeUid, rawSignature, syncWishlistWithCatalog]);
 
-    const getWishlistCount = () => (wishlist || []).length;
+    const wishlist = useMemo(() => {
+        if (!rawReady || rawWishlistIds.length === 0) return [];
+        if (syncState.signature === rawSignature) {
+            return syncState.validIds;
+        }
+        return rawWishlistIds;
+    }, [rawReady, syncState.signature, syncState.validIds, rawSignature, rawWishlistIds]);
+
+    const wishlistProducts = useMemo(() => {
+        if (!rawReady || rawWishlistIds.length === 0 || syncState.signature !== rawSignature) return [];
+        return syncState.products;
+    }, [rawReady, rawWishlistIds.length, syncState.signature, syncState.products, rawSignature]);
+
+    const loading = authLoading || !rawReady || (rawWishlistIds.length > 0 && syncState.signature !== rawSignature);
+
+    const toggleWishlist = useCallback(async (productId) => {
+        if (!productId) return;
+        const exists = rawWishlistIds.includes(productId);
+
+        if (activeUid) {
+            const itemRef = ref(database, `wishlists/${activeUid}/${productId}`);
+            if (exists) {
+                await remove(itemRef);
+            } else {
+                await set(itemRef, {
+                    productId,
+                    addedAt: new Date().toISOString(),
+                });
+            }
+        } else {
+            const nextIds = exists
+                ? rawWishlistIds.filter((id) => id !== productId)
+                : [...rawWishlistIds, productId];
+            localStorage.setItem(GUEST_WISHLIST_KEY, JSON.stringify(nextIds));
+            setGuestIds(nextIds);
+        }
+    }, [activeUid, rawWishlistIds]);
+
+    const isInWishlist = useCallback(
+        (productId) => wishlist.includes(productId),
+        [wishlist]
+    );
+
+    const getWishlistCount = useCallback(() => wishlist.length, [wishlist]);
 
     return (
-        <WishlistContext.Provider value={{ wishlist, toggleWishlist, isInWishlist, getWishlistCount, loading }}>
+        <WishlistContext.Provider
+            value={{
+                wishlist,
+                wishlistProducts,
+                toggleWishlist,
+                isInWishlist,
+                getWishlistCount,
+                refreshWishlist,
+                loading,
+            }}
+        >
             {children}
         </WishlistContext.Provider>
     );
